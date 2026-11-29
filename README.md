@@ -101,14 +101,12 @@ Forge-Hub-RAG-System/
 │       ├── app/                     # React Server Components & client views
 │       ├── components/              # Modular UI components (Chat, Upload, Sources)
 │       └── package.json
-├── packages/
-│   └── common/                      # Shared types and validation contracts
 ├── scripts/
 │   ├── bootstrap.sql                # PostgreSQL 16 schema, HNSW & GIN DDL
 │   ├── validate_db.sql              # Database verification script
 │   └── benchmark_rag.py             # Reproducible latency & retrieval benchmark harness
 ├── docker-compose.yml               # PostgreSQL 16 + pgvector container definition
-├── turbo.json                       # Turborepo monorepo pipeline configuration
+├── package.json                     # npm workspace commands
 └── README.md
 ```
 
@@ -155,11 +153,13 @@ uvicorn app.main:create_app --factory --reload --port 8000
 * API Root: `http://localhost:8000`
 * Interactive Documentation: `http://localhost:8000/docs`
 
-### Existing frontend prototype (work deferred)
+### 4. Launch the frontend prototype
+
+Run these commands from the repository root in a separate terminal.
+
 ```bash
-cd apps/frontend
-pnpm install
-pnpm dev
+npm ci
+npm run dev --workspace @advanced-rag/frontend
 ```
 * Frontend Interface: `http://localhost:3000`
 
