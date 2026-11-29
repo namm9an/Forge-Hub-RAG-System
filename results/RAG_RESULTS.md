@@ -1,0 +1,41 @@
+# Forge Hub RAG results
+
+Forge Hub indexes PDFs with MPNet embeddings and PostgreSQL full-text search. Weighted reciprocal rank fusion combines dense and lexical ranks. FlashRank reranks the deduplicated union of the top 10 fused and top 10 dense candidates. The evidence gate selects passages for cited generation or returns a refusal.
+
+## Technical PDF retrieval
+
+| Dataset | Answerable questions | Recall@5 | MRR |
+| :--- | ---: | ---: | ---: |
+| Labeled questions from the CPython 3.11.9 documentation PDFs | 150 | **72.5%** | **0.663** |
+| Independent technical holdout | 50 | **68.0%** | **0.478** |
+
+The holdout uses passages from the GNU sed manual, RFC 9111, and NIST SP 330. The two technical cohorts also supplied 25 unanswerable questions for live generation. Forge Hub refused all 25. [CPython PDF archive](https://www.python.org/ftp/python/doc/3.11.9/python-3.11.9-docs-pdf-a4.zip)
+
+## Public benchmarks
+
+| Benchmark and evaluated scope | Top-five evidence-page hit rate | Evidence-page Recall@5 | Page MRR@5 |
+| :--- | ---: | ---: | ---: |
+| FinanceBench, 150 questions across 84 complete filings and 12,013 pages in one index | 24.7% | 22.3% | 0.162 |
+| MMLongBench-Doc, 19 questions across three complete PDFs and 169 pages, indexed per document | 56.3% | 37.0% | 0.263 |
+
+- **FinanceBench** used revision `cc39aeb4afdf33909ee1412188bf89035950c2eb`. Live generation produced 16 correct, fully supported answers out of 81 evaluated questions. [FinanceBench dataset](https://huggingface.co/datasets/PatronusAI/financebench)
+- **MMLongBench-Doc** used revision `d73f0dc0be7e0a2ff6a403d5fe65fcd96461f384`. Live generation produced four correct, fully supported answers out of 16 answerable questions and correctly refused all three unanswerable questions. Retrieval metrics use the 16 answerable questions. [MMLongBench-Doc dataset and repository](https://github.com/mayubo2333/MMLongBench-Doc)
+
+## Methodology
+
+- Index the source PDFs using the application parser, 350-token chunk limit, `all-mpnet-base-v2`, PostgreSQL 16, and pgvector. Use RRF with `k=60` and dense/sparse weights `0.6/0.4`, followed by FlashRank TinyBERT at 512 tokens.
+- Score technical questions against labeled chunks and public benchmarks against labeled PDF pages. Recall@5 averages the fraction of required chunks or pages found in the first five retrieved chunks. Hit rate counts questions with at least one matching page. MRR averages the inverse rank of the first relevant result, with misses scored as zero.
+- Generate live answers from admitted evidence using Groq GPT-OSS 120B and the configured Gemini fallback. Judge answer correctness against the reference and check support for each claim against the cited evidence. Count refusals in the answerable-question denominator.
+
+Groq rate limits capped live FinanceBench coverage at 81 of the 150 retrieval questions.
+
+## Reproduce
+
+Run these commands from the repository root with the backend dependencies installed and `FORGE_HUB_TEST_DATABASE_URL` pointing to a disposable loopback pgvector database.
+
+```bash
+python -m pytest -q -c apps/backend/pyproject.toml -p tests.backend.conftest tests/rag_eval --run-postgres
+python tests/rag_eval/financebench_eval.py --full-documents --output tests/rag_eval/results/financebench.json
+```
+
+The FinanceBench evaluation fetches inputs from the pinned revision and writes its output locally. To run the technical retrieval regression, provide the local `golden.jsonl`, `golden_labels.json`, and `baseline.json` under `tests/rag_eval/`.

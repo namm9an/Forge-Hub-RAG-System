@@ -12,7 +12,8 @@ python -m pip install -r requirements.win-py312.lock
 
 Configure private environment values from the root `.env.example`. PostgreSQL and the trusted
 RS256 issuer, audience and RSA public PEM are required. Never use a private signing key as the
-verification key. Gemini and OpenRouter keys are optional; local extraction is labeled in responses.
+verification key. Select `LLM_PROVIDER=groq` with `GROQ_API_KEY`, or configure Gemini or local Ollama directly.
+An optional Gemini key enables fallback when Groq fails before generation emits content.
 The chosen account/login provider, MFA/recovery and key-rotation integration remain separate open gates.
 
 Schema upgrades use reviewed migration credentials, with an operator backup/rollback plan:
@@ -46,7 +47,7 @@ Production requires explicit `ALLOWED_HOSTS` and browser origins. A reverse prox
 direct backend access and trust forwarding headers only from known hops. TLS, HTTP/2 reset budgets,
 shared-cache behavior and ingress fairness require checks on the actual deployed chain.
 
-From the repository root, run `python -m pytest apps/backend/tests` for the offline suite.
-To run PostgreSQL checks, start a separate project using `docker-compose.test.yml` and set
-`FORGE_HUB_TEST_DATABASE_URL` to its loopback `forge_hub_test` database. Then add `--run-postgres`.
-The loopback HTTP/1 checks are separately opt-in using `--run-protocol`.
+From the repository root, run `python -m pytest -q -c apps/backend/pyproject.toml tests/backend`
+for the offline suite. To run PostgreSQL checks, set `FORGE_HUB_TEST_DATABASE_URL` to a disposable
+loopback `forge_hub_test` database with pgvector, then add `--run-postgres`.
+See the [evaluation results](../../results/RAG_RESULTS.md) for the RAG benchmarks.

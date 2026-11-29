@@ -1,8 +1,6 @@
 # Forge Hub RAG System
 
-Backend hardening is in progress; frontend work is deferred.
-
-> Hybrid retrieval-augmented generation backend under active hardening with HNSW vector indexing, reciprocal rank fusion, quantized cross-encoder reranking, and evidence-gated hallucination defense.
+Forge Hub answers questions over PDFs with page-level citations. It combines pgvector and PostgreSQL full-text search, reranks candidates with FlashRank, and streams answers or refuses when the evidence is insufficient.
 
 [![Python](https://img.shields.io/badge/Python-3.12%2B-blue.svg)](https://python.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.111%2B-009688.svg)](https://fastapi.tiangolo.com)
@@ -12,6 +10,16 @@ Backend hardening is in progress; frontend work is deferred.
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 ---
+
+## Results
+
+| Evaluation | Measured result |
+| :--- | :--- |
+| Technical PDF retrieval, 150 labeled questions | **72.5% Recall@5** · **0.663 MRR** |
+| Independent technical holdout, 50 labeled questions | **68.0% Recall@5** · **0.478 MRR** |
+| Live refusal checks, 25 unanswerable questions | **25 of 25** clean refusals |
+
+The backend includes tenant-scoped document search, page-level citations in JSON and streaming responses, and a bounded request queue. See the [evaluation methods and public benchmark results](results/RAG_RESULTS.md).
 
 ## Architecture Overview
 
@@ -40,7 +48,8 @@ flowchart TD
     end
 
     subgraph Stage2 ["3. Stage-2 Neural Reranking & Evidence Gating"]
-        RRF --> Candidates["Top-K Candidate Pool (k=20)"]
+        RRF --> Candidates["Up to 20 candidates: top 10 fused + top 10 dense, deduplicated"]
+        Dense --> Candidates
         Candidates --> Rerank["FlashRank Cross-Encoder\nQuery-Chunk Token Cross-Attention"]
         Rerank --> Gate{"Evidence Confidence Gate\n(Dense + Sparse + Cross-Encoder Scores)"}
         Gate -->|Unanswerable / Out-of-Domain| Refusal["Calibrated Refusal:\n'Context insufficient to answer'"]
@@ -49,7 +58,7 @@ flowchart TD
 
     subgraph Generation ["4. Attributed Generation & Streaming"]
         Pruner --> Context["Admitted Context + Exact Citations\n[Doc: file, Page: no, Chunk: id]"]
-        Context --> LLM["LLM Synthesis (Gemini / OpenRouter / Extractive Fallback)"]
+        Context --> LLM["Groq generation, with Gemini fallback when configured"]
         LLM --> Stream["SSE Token Stream (/api/chat/stream)"]
         Refusal --> Stream
     end
@@ -94,7 +103,6 @@ Forge-Hub-RAG-System/
 │   │   │   ├── main.py              # FastAPI app factory & lifecycle handlers
 │   │   │   ├── retrieval.py         # Parallel dense + sparse hybrid RRF search
 │   │   │   └── schemas.py           # Pydantic v2 domain models
-│   │   ├── tests/                   # Offline contracts + opt-in real database/protocol tests
 │   │   ├── requirements.txt         # Supported backend dependency bounds + platform lock
 │   │   └── pyproject.toml           # Pytest & tool configurations
 │   └── frontend/                    # Next.js 14 App Router UI
@@ -103,8 +111,11 @@ Forge-Hub-RAG-System/
 │       └── package.json
 ├── scripts/
 │   ├── bootstrap.sql                # PostgreSQL 16 schema, HNSW & GIN DDL
-│   ├── validate_db.sql              # Database verification script
-│   └── benchmark_rag.py             # Reproducible latency & retrieval benchmark harness
+│   └── validate_db.sql              # Database verification script
+├── tests/
+│   ├── backend/                     # Backend unit and integration tests
+│   └── rag_eval/                    # Retrieval and evaluation tooling
+├── results/                         # Evaluation methods and measured results
 ├── docker-compose.yml               # PostgreSQL 16 + pgvector container definition
 ├── package.json                     # npm workspace commands
 └── README.md
@@ -116,8 +127,8 @@ Forge-Hub-RAG-System/
 
 ### 1. Configure Environment
 Copy the example configuration and set `FORGE_HUB_POSTGRES_PASSWORD`, the local PostgreSQL DSN and
-the trusted RS256 issuer, public key and audience. Gemini and OpenRouter are optional. Local
-extraction is explicitly labeled when no provider is used. See the [backend setup](apps/backend/README.md)
+the trusted RS256 issuer, public key and audience. Set `GROQ_API_KEY` for Groq generation and optionally
+`GEMINI_API_KEY` for fallback. See the [backend setup](apps/backend/README.md)
 for production migration/runtime identities and model warmup.
 
 ```bash
@@ -188,13 +199,17 @@ The test suite covers chunking boundaries, HNSW schema compatibility, Reciprocal
 
 Run the test suite from the repository root:
 ```bash
-python -m pytest apps/backend/tests -v
+python -m pytest -q -c apps/backend/pyproject.toml tests/backend
 ```
 
-Run diagnostics only against an explicit loopback disposable `forge_hub_test` database. It uses a temporary schema, actual handlers and local extraction; failed metrics cause a nonzero exit, and unmeasured triad metrics remain unmeasured:
+Set `FORGE_HUB_TEST_DATABASE_URL` to a disposable loopback `forge_hub_test` PostgreSQL database with pgvector before running the integration suite. The tests create temporary schemas.
+
 ```bash
-python scripts/benchmark_rag.py --database-url "$FORGE_HUB_TEST_DATABASE_URL"
+python -m pytest -q -c apps/backend/pyproject.toml tests/backend --run-postgres
+python -m pytest -q -c apps/backend/pyproject.toml -p tests.backend.conftest tests/rag_eval --run-postgres
 ```
+
+Evaluation checks that depend on local labels or baselines skip when those inputs are absent. The [results page](results/RAG_RESULTS.md) lists the public data sources and reproduction commands.
 
 ---
 
