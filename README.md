@@ -206,7 +206,8 @@ Set `FORGE_HUB_TEST_DATABASE_URL` to a disposable loopback `forge_hub_test` Post
 
 ```bash
 python -m pytest -q -c apps/backend/pyproject.toml tests/backend --run-postgres
-python -m pytest -q -c apps/backend/pyproject.toml -p tests.backend.conftest tests/rag_eval --run-postgres
+python -m pytest -q -c apps/backend/pyproject.toml -p tests.backend.conftest tests/rag_eval --ignore=tests/rag_eval/test_regression.py --run-postgres
+python -m pytest -q -c apps/backend/pyproject.toml tests/rag_eval/test_regression.py
 ```
 
 Evaluation checks that depend on local labels or baselines skip when those inputs are absent. The [results page](results/RAG_RESULTS.md) lists the public data sources and reproduction commands.

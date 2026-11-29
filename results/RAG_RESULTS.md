@@ -34,7 +34,8 @@ Groq rate limits capped live FinanceBench coverage at 81 of the 150 retrieval qu
 Run these commands from the repository root with the backend dependencies installed and `FORGE_HUB_TEST_DATABASE_URL` pointing to a disposable loopback pgvector database.
 
 ```bash
-python -m pytest -q -c apps/backend/pyproject.toml -p tests.backend.conftest tests/rag_eval --run-postgres
+python -m pytest -q -c apps/backend/pyproject.toml -p tests.backend.conftest tests/rag_eval --ignore=tests/rag_eval/test_regression.py --run-postgres
+python -m pytest -q -c apps/backend/pyproject.toml tests/rag_eval/test_regression.py
 python tests/rag_eval/financebench_eval.py --full-documents --output tests/rag_eval/results/financebench.json
 ```
 

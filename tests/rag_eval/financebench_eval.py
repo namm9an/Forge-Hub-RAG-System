@@ -202,6 +202,7 @@ async def run(args):
     import torch
 
     settings = settings_for(os.environ.get("FORGE_HUB_TEST_DATABASE_URL", ""))
+    args.output.parent.mkdir(parents=True, exist_ok=True)
     labels, relevant, source, provenance = await asyncio.to_thread(fetch_corpus, args.cache)
     documents, page_map, inventory = await asyncio.to_thread(prepare_documents, args.cache, relevant, provenance, settings,
                                                            full_documents=args.full_documents,
