@@ -5,6 +5,7 @@ import json
 import re
 from dataclasses import dataclass
 from contextlib import aclosing
+from hashlib import sha256
 from time import perf_counter
 from typing import AsyncGenerator, List, Optional
 
@@ -23,6 +24,11 @@ from .schemas import ChatHistoryResponse, ChatRequest, ChatResponse, ConfidenceL
 from .sessions import authorize_session, read_history
 
 router = APIRouter(prefix="/api/chat", tags=["chat"])
+OLLAMA_BASE_URL = "http://127.0.0.1:11434/v1"
+GROQ_BASE_URL = "https://api.groq.com/openai/v1"
+GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
+GROQ_MODEL = "openai/gpt-oss-120b"
+GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite"
 
 STRICT_GROUNDED_SYSTEM_PROMPT = (
     "You are Forge Hub, a technical-document question-answering assistant. "
@@ -39,20 +45,34 @@ class ProviderOutputError(Exception):
     """Sanitized provider/protocol failure; never includes provider payloads or credentials."""
 
 
+class ProviderHTTPError(ProviderOutputError):
+    def __init__(self, status_code: int):
+        self.status_code = status_code
+        super().__init__(f"provider_http_error_{status_code}")
+
+
 def citation_tag(source: Source) -> str:
     return f"[Doc: {source.filename}, Page: {source.page_number}, Chunk: {source.id}]"
 
 
 _CITATION_OPENERS = ("[Doc:", "\u3010Doc:")
 _CITATION_START = re.compile(r"[\[\u3010]Doc:")
+_CITATION_TYPOGRAPHY = str.maketrans({"\u2011": "-", "\u202f": " "})
 
 
 def _known_citation(text: str, start: int, allowed: set[str]) -> Optional[str]:
+    equivalents = []
     for tag in allowed:
         end = start + len(tag)
-        if end <= len(text) and text[end - 1] in "]\u3011" and text.startswith(tag[1:-1], start + 1):
+        if end > len(text) or text[end - 1] not in "]\u3011":
+            continue
+        body = text[start + 1:end - 1]
+        expected = tag[1:-1]
+        if body == expected:
             return tag
-    return None
+        if body.translate(_CITATION_TYPOGRAPHY) == expected.translate(_CITATION_TYPOGRAPHY):
+            equivalents.append(tag)
+    return equivalents[0] if len(equivalents) == 1 else None
 
 
 def _canonical_answer_citations(answer: str, sources: List[Source]) -> Optional[str]:
@@ -71,7 +91,7 @@ def _canonical_answer_citations(answer: str, sources: List[Source]) -> Optional[
 
 
 def valid_answer_citations(answer: str, sources: List[Source]) -> bool:
-    """Accept either delimiter style with the exact supplied filename, page and chunk ID."""
+    """Match a citation to a supplied source, allowing only known typography variants."""
     return _canonical_answer_citations(answer, sources) is not None
 
 
@@ -105,8 +125,9 @@ class CitationBuffer:
             self.pending = self.pending[start:]
             tag = _known_citation(self.pending, 0, self.allowed)
             if tag is None:
+                prefix = self.pending[1:].translate(_CITATION_TYPOGRAPHY)
                 if len(self.pending) <= 1024 and any(
-                    allowed[1:-1].startswith(self.pending[1:]) for allowed in self.allowed
+                    allowed[1:-1].translate(_CITATION_TYPOGRAPHY).startswith(prefix) for allowed in self.allowed
                 ):
                     break
                 raise ProviderOutputError("invalid_citation")
@@ -159,8 +180,13 @@ def _local_synthesize_grounded(sources: List[Source], max_chars: int = 16000) ->
 
 def provider_connection(settings):
     provider = getattr(settings, "llm_provider", "openrouter")
-    if provider == "gemini":
-        base_url = "https://generativelanguage.googleapis.com/v1beta/openai"
+    if provider == "ollama":
+        return OLLAMA_BASE_URL, None
+    if provider == "groq":
+        base_url = GROQ_BASE_URL
+        key = settings.groq_api_key
+    elif provider == "gemini":
+        base_url = GEMINI_BASE_URL
         key = getattr(settings, "gemini_api_key", None)
     elif provider == "openrouter":
         base_url = "https://openrouter.ai/api/v1"
@@ -170,8 +196,20 @@ def provider_connection(settings):
     return base_url, key.get_secret_value() if hasattr(key, "get_secret_value") else key
 
 
+def _completion_options(base_url: str, reasoning_effort: Optional[str] = None) -> dict:
+    if base_url == GROQ_BASE_URL:
+        return {"temperature": 0.1, "max_completion_tokens": 512,
+                "reasoning_effort": "low", "include_reasoning": False}
+    if base_url == OLLAMA_BASE_URL:
+        return {"temperature": 0, "max_tokens": 192, "reasoning_effort": "none"}
+    options = {"temperature": 0.1, "max_tokens": 4096}
+    if reasoning_effort:
+        options["reasoning_effort"] = reasoning_effort
+    return options
+
+
 async def _llm_complete_openrouter(
-    api_key: str, messages: List[dict], model: str, *, timeout_seconds: float = 60.0,
+    api_key: Optional[str], messages: List[dict], model: str, *, timeout_seconds: float = 60.0,
     max_answer_chars: int = 16000, base_url: str = "https://openrouter.ai/api/v1",
     reasoning_effort: Optional[str] = None,
 ) -> str:
@@ -179,9 +217,8 @@ async def _llm_complete_openrouter(
         async def bounded_request():
             async with client.stream(
                 "POST", "/chat/completions",
-                json={"model": model, "messages": messages, "temperature": 0.1, "max_tokens": 4096,
-                      **({"reasoning_effort": reasoning_effort} if reasoning_effort else {})},
-                headers={"Authorization": f"Bearer {api_key}"},
+                json={"model": model, "messages": messages, **_completion_options(base_url, reasoning_effort)},
+                headers={"Authorization": f"Bearer {api_key}"} if api_key else None,
             ) as response:
                 if response.status_code >= 400:
                     raise ProviderOutputError(f"provider_http_error_{response.status_code}")
@@ -208,7 +245,7 @@ async def _provider_payloads(response, settings, deadline):
     while True:
         remaining = deadline - perf_counter()
         if remaining <= 0:
-            raise ProviderOutputError("provider_timeout")
+            raise TimeoutError("provider_timeout")
         try:
             chunk = await asyncio.wait_for(chunks.__anext__(), timeout=remaining)
         except StopAsyncIteration:
@@ -230,19 +267,18 @@ async def _provider_payloads(response, settings, deadline):
         raise ProviderOutputError("incomplete_provider_event")
 
 
-async def _provider_tokens(settings: Settings, messages: List[dict]) -> AsyncGenerator[str, None]:
-    deadline = perf_counter() + settings.provider_timeout_seconds
-    base_url, api_key = provider_connection(settings)
+async def _stream_provider_tokens(settings: Settings, messages: List[dict], base_url: str,
+                                  api_key: Optional[str], model: str, deadline: float) -> AsyncGenerator[str, None]:
     async with httpx.AsyncClient(
-        timeout=settings.provider_timeout_seconds, base_url=base_url, trust_env=False,
+        timeout=max(0, deadline - perf_counter()), base_url=base_url, trust_env=False,
     ) as client:
         async with client.stream(
             "POST", "/chat/completions",
-            json={"model": settings.llm_model, "messages": messages, "stream": True, "temperature": 0.1, "max_tokens": 4096},
-            headers={"Authorization": f"Bearer {api_key}"},
+            json={"model": model, "messages": messages, "stream": True, **_completion_options(base_url)},
+            headers={"Authorization": f"Bearer {api_key}"} if api_key else None,
         ) as response:
             if response.status_code >= 400:
-                raise ProviderOutputError("provider_http_error")
+                raise ProviderHTTPError(response.status_code)
             finished = False
             async for payload in _provider_payloads(response, settings, deadline):
                 if not payload:
@@ -275,6 +311,43 @@ async def _provider_tokens(settings: Settings, messages: List[dict]) -> AsyncGen
                 raise ProviderOutputError("incomplete_provider_stream")
 
 
+async def _provider_tokens(settings: Settings, messages: List[dict]) -> AsyncGenerator[str, None]:
+    base_url, api_key = provider_connection(settings)
+    targets = [(base_url, api_key, settings.llm_model)]
+    if base_url == GROQ_BASE_URL:
+        if not api_key:
+            raise ProviderOutputError("groq_not_configured")
+        targets = [(base_url, api_key, GROQ_MODEL)]
+        gemini_key = settings.gemini_api_key.get_secret_value() if settings.gemini_api_key else None
+        if gemini_key:
+            targets.append((GEMINI_BASE_URL, gemini_key, GEMINI_FALLBACK_MODEL))
+
+    budget = settings.provider_timeout_seconds
+    deadline = perf_counter() + budget
+    for i, (url, key, model) in enumerate(targets):
+        has_backup = i + 1 < len(targets)
+        attempt_deadline = deadline - budget / 2 if has_backup else deadline
+        emitted = False
+        try:
+            async with aclosing(_stream_provider_tokens(settings, messages, url, key, model, attempt_deadline)) as tokens:
+                while True:
+                    remaining = attempt_deadline - perf_counter()
+                    if remaining <= 0:
+                        raise TimeoutError("provider_timeout")
+                    async with asyncio.timeout(remaining):
+                        token = await anext(tokens, None)
+                    if token is None:
+                        return
+                    emitted = True
+                    yield token
+        except (httpx.TransportError, TimeoutError, ProviderHTTPError) as error:
+            if emitted or not has_backup:
+                raise
+            if isinstance(error, ProviderHTTPError) and error.status_code != 429 and error.status_code < 500:
+                raise
+            logger.warning("Groq unavailable ({}); trying Gemini once.", type(error).__name__)
+
+
 @dataclass
 class PreparedEvidence:
     session_record_id: str
@@ -288,7 +361,10 @@ class PreparedEvidence:
 
 
 async def _perform_hybrid_retrieval(query: str, session_id: str, top_k: int, settings: Settings, *, user_id: str):
-    return await retrieve_candidates(query, session_id, settings, max(top_k * 3, settings.reranker_candidate_pool), user_id=user_id)
+    pool_size = max(top_k * 3, settings.reranker_candidate_pool)
+    return await retrieve_candidates(
+        query, session_id, settings, pool_size, user_id=user_id, dense_pool_size=min(10, pool_size // 2),
+    )
 
 
 async def _rerank_for_chat(reranker, settings, **kwargs):
@@ -355,11 +431,17 @@ async def _prepare_evidence(req: ChatRequest, settings: Settings, principal: Pri
     candidates = await _perform_hybrid_retrieval(
         search_query, req.session_id, req.top_k or settings.top_k_results, settings, user_id=principal.user_id,
     )
+    retrieved_at = perf_counter()
     reranker = get_reranker(settings.reranker_model, settings.reranker_max_length)
     candidates = await _rank_parent_candidates(
         reranker, settings, query=search_query, candidates=candidates,
         top_k=req.top_k or settings.top_k_results, session_id=req.session_id, user_id=principal.user_id,
     )
+    ranked_at = perf_counter()
+    scored = [
+        {key: row.get(key) for key in ("chunk_id", "dense_score", "sparse_score", "score", "rerank_score")}
+        for row in (c if isinstance(c, dict) else c.model_dump() for c in candidates)
+    ]
     candidates = await _focus_candidates(
         search_query, candidates, settings, reranker, req.threshold, question=req.query,
     )
@@ -368,6 +450,15 @@ async def _prepare_evidence(req: ChatRequest, settings: Settings, principal: Pri
     confidence, refuse, _ = EvidenceEvaluator(settings.similarity_threshold).evaluate(
         search_query, sources, req.threshold, question=req.query,
     )
+    logger.info("{}", json.dumps({
+        "event": "rag_retrieval",
+        "query_sha256": sha256(req.query.encode()).hexdigest(),
+        "ranked_chunks": scored,
+        "retrieval_ms": round((retrieved_at - retrieval_started) * 1000, 2),
+        "rerank_ms": round((ranked_at - retrieved_at) * 1000, 2),
+        "evidence_gate_ms": round((perf_counter() - ranked_at) * 1000, 2),
+        "refused": refuse or not sources,
+    }))
     if refuse or not sources:
         return PreparedEvidence(session_record_id, started, retrieval_ms, search_query, ConfidenceLevel.LOW, True, [], [])
     messages = [
@@ -405,15 +496,23 @@ async def get_history(
 async def chat(req: ChatRequest, settings: Settings = Depends(get_settings), principal: Principal = Depends(require_user)):
     prepared = await _prepare_evidence(req, settings, principal)
     generation_started = perf_counter()
-    backend = "refusal" if prepared.refusal else "extractive_fallback"
-    answer = REFUSAL_MESSAGE if prepared.refusal else _local_synthesize_grounded(prepared.sources, settings.max_answer_chars)
     base_url, api_key = provider_connection(settings)
-    if api_key and not prepared.refusal:
+    groq = base_url == GROQ_BASE_URL
+    backend = "refusal" if prepared.refusal else "extractive_fallback"
+    answer = REFUSAL_MESSAGE if prepared.refusal else ""
+    if not prepared.refusal and not groq:
+        answer = _local_synthesize_grounded(prepared.sources, settings.max_answer_chars)
+    if not prepared.refusal and (groq or api_key or base_url == OLLAMA_BASE_URL):
         try:
-            answer = await _llm_complete_openrouter(
-                api_key, prepared.messages, settings.llm_model,
-                timeout_seconds=settings.provider_timeout_seconds, max_answer_chars=settings.max_answer_chars, base_url=base_url,
-            )
+            if groq:
+                async with aclosing(_provider_tokens(settings, prepared.messages)) as tokens:
+                    answer = "".join([token async for token in tokens])
+            else:
+                answer = await _llm_complete_openrouter(
+                    api_key, prepared.messages, settings.llm_model,
+                    timeout_seconds=settings.provider_timeout_seconds, max_answer_chars=settings.max_answer_chars,
+                    base_url=base_url,
+                )
             answer = None if len(answer) > settings.max_answer_chars else _canonical_answer_citations(answer, prepared.sources)
             if answer is None:
                 raise ProviderOutputError("invalid_provider_answer")
@@ -421,6 +520,9 @@ async def chat(req: ChatRequest, settings: Settings = Depends(get_settings), pri
         except asyncio.CancelledError:
             raise
         except Exception as exc:
+            if groq:
+                logger.warning("Provider generation failed ({})", type(exc).__name__)
+                raise HTTPException(503, "Answer generation is temporarily unavailable") from None
             logger.warning("Provider generation failed ({}); using labeled extractive fallback.", type(exc).__name__)
             answer = _local_synthesize_grounded(prepared.sources, settings.max_answer_chars)
     refused = answer.strip() == REFUSAL_MESSAGE
@@ -451,8 +553,12 @@ async def chat_stream(
     async def token_stream():
         generation_started = perf_counter()
         emitted = False
+        base_url, api_key = provider_connection(settings)
+        groq = base_url == GROQ_BASE_URL
         backend = "refusal" if prepared.refusal else "extractive_fallback"
-        answer = REFUSAL_MESSAGE if prepared.refusal else _local_synthesize_grounded(prepared.sources, settings.max_answer_chars)
+        answer = REFUSAL_MESSAGE if prepared.refusal else ""
+        if not prepared.refusal and not groq:
+            answer = _local_synthesize_grounded(prepared.sources, settings.max_answer_chars)
         try:
             if is_sse:
                 yield _sse({
@@ -461,7 +567,7 @@ async def chat_stream(
                     "retrieval_query": prepared.retrieval_query,
                 }, "metadata")
             provider_completed = False
-            if provider_connection(settings)[1] and not prepared.refusal:
+            if not prepared.refusal and (groq or api_key or base_url == OLLAMA_BASE_URL):
                 validator = CitationBuffer(prepared.sources, settings.max_answer_chars)
                 try:
                     async with aclosing(_provider_tokens(settings, prepared.messages)) as tokens:
@@ -483,6 +589,8 @@ async def chat_stream(
                     logger.warning("Provider stream failed ({}); partial={}", type(exc).__name__, emitted)
                     if emitted:
                         raise ProviderOutputError("generation_incomplete") from exc
+                    if groq:
+                        raise ProviderOutputError("generation_unavailable") from exc
             if not provider_completed:
                 for offset in range(0, len(answer), 512):
                     part = answer[offset:offset + 512]

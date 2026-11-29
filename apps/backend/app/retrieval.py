@@ -102,6 +102,8 @@ def compute_rrf_fusion(
     dense_weight: float = 0.6,
     sparse_weight: float = 0.4,
     top_k: int = 5,
+    *,
+    dense_pool_size: int = 0,
 ) -> List[SearchResultItem]:
     """
     Mathematical Reciprocal Rank Fusion (RRF) (Rule C-3):
@@ -132,10 +134,15 @@ def compute_rrf_fusion(
         fused_scores[cid] = fused_scores.get(cid, 0.0) + (sparse_weight / (k + rank))
 
     # 3. Sort Candidates by Fused RRF Score Descending
-    sorted_chunks = sorted(fused_scores.items(), key=lambda x: x[1], reverse=True)
+    sorted_chunks = sorted(fused_scores, key=fused_scores.__getitem__, reverse=True)
+    dense_pool_size = max(0, min(top_k, dense_pool_size))
+    chunk_ids = sorted_chunks[:top_k - dense_pool_size]
+    if dense_pool_size:
+        dense_ids = (str(row["chunk_id"]) for row in dense_results[:dense_pool_size])
+        chunk_ids = list(dict.fromkeys([*chunk_ids, *dense_ids]))
 
     results: List[SearchResultItem] = []
-    for cid, rrf_score in sorted_chunks[:top_k]:
+    for cid in chunk_ids:
         meta = chunk_metadata[cid]
         results.append(
             SearchResultItem(
@@ -143,7 +150,7 @@ def compute_rrf_fusion(
                 document_id=str(meta.get("document_id", "")),
                 filename=str(meta.get("filename", "unknown.pdf")),
                 page_number=int(meta.get("page_number", 1)),
-                score=round(rrf_score, 6),
+                score=round(fused_scores[cid], 6),
                 dense_score=round(dense_scores.get(cid, 0.0), 4) if cid in dense_scores else None,
                 sparse_score=round(sparse_scores.get(cid, 0.0), 4) if cid in sparse_scores else None,
                 dense_rank=dense_ranks.get(cid),
@@ -158,7 +165,7 @@ def compute_rrf_fusion(
 async def retrieve_candidates(
     query: str, session_id: str, settings: Settings, candidate_k: int, *, user_id: str,
     dense_weight: Optional[float] = None, sparse_weight: Optional[float] = None,
-    rrf_k: Optional[int] = None,
+    rrf_k: Optional[int] = None, dense_pool_size: int = 0,
 ) -> List[SearchResultItem]:
     """One owner-scoped retrieval path shared by search and chat."""
     model = await get_model_async(settings)
@@ -171,7 +178,7 @@ async def retrieve_candidates(
         dense, sparse, k=rrf_k if rrf_k is not None else settings.rrf_k,
         dense_weight=dense_weight if dense_weight is not None else settings.dense_weight,
         sparse_weight=sparse_weight if sparse_weight is not None else settings.sparse_weight,
-        top_k=candidate_k,
+        top_k=candidate_k, dense_pool_size=dense_pool_size,
     )
 
 

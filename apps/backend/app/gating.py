@@ -18,6 +18,10 @@ REFUSAL_MESSAGE = "The provided documents do not contain sufficient context to a
 
 _METRIC = re.compile(r"\b[a-z][\w.-]*@\d+\b", re.I)
 _CHOICE = re.compile(r"^(?:and\s+)?(?:which|what (?:minimum|maximum))\s+(?:minimum\s+|maximum\s+)?", re.I)
+_COLUMN_LABEL_QUESTION = re.compile(
+    r"^which (?:table )?column\s+(?:indicates|shows|lists|reports)\s+(.+?)"
+    r"(?:\s+in the\s+(?:[\w-]+\s+){0,4}table)?\??$", re.I,
+)
 _BOUND_QUESTION = re.compile(r"\b(?:minimum|maximum|guarantee\w*|at least|at most)\b", re.I)
 _METRIC_VALUE = re.compile(
     r"\s*(?:(?:is|was|of|equals|exceeds|(?:must|should) be)\s+|[:=]\s*)?"
@@ -62,6 +66,17 @@ def _supports_metrics(question, excerpts, requested, require_all):
 def _corroborates_question(question: str, excerpt: str) -> bool:
     # shortcut: explicit fields and quantity cues catch missing facts, add an
     # independently validated answerability model for unrestricted paraphrases.
+    column = _COLUMN_LABEL_QUESTION.fullmatch(question)
+    if column:
+        # Form changes such as "compatibility" versus "compatible" still identify the same label.
+        label = {word[:7] for word in _terms(column[1]) - _QUESTION_FILLER}
+        if label and any(
+            label <= {word[:7] for word in _terms(cell)}
+            for line in excerpt.splitlines() if "|" in line
+            for cell in line.split("|")
+        ):
+            return True
+
     choice = _CHOICE.match(question)
     if choice:
         phrase = re.findall(r"\b[^\W\d_]+\b", question[choice.end():])

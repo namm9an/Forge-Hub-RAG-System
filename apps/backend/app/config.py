@@ -35,9 +35,10 @@ class Settings(BaseSettings):
     database_url: Optional[str] = Field(default=None, repr=False, description="Fallback database connection string")
 
     # LLM & Embedding Service
-    llm_provider: Literal["openrouter", "gemini"] = "openrouter"
+    llm_provider: Literal["openrouter", "gemini", "ollama", "groq"] = "openrouter"
     openrouter_api_key: Optional[SecretStr] = Field(default=None, description="OpenRouter API key for LLM generation")
     gemini_api_key: Optional[SecretStr] = None
+    groq_api_key: Optional[SecretStr] = None
     embedding_api_url: Optional[str] = Field(default=None, description="Optional external embedding API URL")
     embedding_api_key: Optional[SecretStr] = Field(default=None, description="Optional external embedding API Key")
     llm_model: str = Field(default="qwen/qwen3-coder:free", description="LLM model identifier")
@@ -56,7 +57,7 @@ class Settings(BaseSettings):
     chunk_overlap_tokens: int = Field(default=50, ge=0, description="Chunk overlap in tokens")
     pdf_x_tolerance: float = Field(default=1.5, gt=0, le=10, description="PDF prose glyph spacing in points")
     reranker_model: str = Field(default="ms-marco-TinyBERT-L-2-v2", description="FlashRank cross-encoder model name")
-    reranker_max_length: int = Field(default=256, ge=64, le=512)
+    reranker_max_length: int = Field(default=512, ge=64, le=512)
     reranker_candidate_pool: int = Field(default=20, ge=5, le=150)
     max_files_per_session: int = Field(default=3, ge=1, le=100, description="Cumulative maximum files per session")
     max_total_bytes: int = Field(default=50 * 1024 * 1024, ge=1024, le=100 * 1024 * 1024)
