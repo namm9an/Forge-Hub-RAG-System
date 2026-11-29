@@ -1,7 +1,10 @@
+"""Offline retrieval contracts, not semantic-model or PostgreSQL index quality."""
+
 import pytest
 import numpy as np
 from httpx import AsyncClient, ASGITransport
 from app import app
+from app import retrieval
 from app.db import _memory_store, execute, fetchval
 from app.retrieval import compute_rrf_fusion, _dense_search, _sparse_search
 from app.schemas import HybridSearchRequest
@@ -91,6 +94,40 @@ def test_dense_and_sparse_scores_diverge_never_mocked():
 
 
 @pytest.mark.asyncio
+async def test_chat_pool_preserves_dense_hits_without_duplicate_ids(monkeypatch):
+    async def model(_settings):
+        return object()
+
+    async def embed(_model, _query, *, cache_owner):
+        assert cache_owner == "reader"
+        return [1.0] + [0.0] * 767
+
+    async def dense(_query, session, limit, *, user_id):
+        assert (session, limit, user_id) == ("owned", 20, "reader")
+        return [{"chunk_id": f"chunk-{k}", "dense_score": 1 / k} for k in range(1, 21)]
+
+    async def sparse(_query, session, limit, *, user_id):
+        assert (session, limit, user_id) == ("owned", 20, "reader")
+        return [{"chunk_id": f"chunk-{k}", "sparse_score": 1 / k} for k in range(6, 26)]
+
+    monkeypatch.setattr(retrieval, "get_model_async", model)
+    monkeypatch.setattr(retrieval, "embed_query", embed)
+    monkeypatch.setattr(retrieval, "_dense_search", dense)
+    monkeypatch.setattr(retrieval, "_sparse_search", sparse)
+    args = ("question", "owned", get_settings(), 20)
+    fused = await retrieval.retrieve_candidates(*args, user_id="reader")
+    chat = await retrieval.retrieve_candidates(*args, user_id="reader", dense_pool_size=10)
+
+    assert len(fused) == 20
+    assert [row.chunk_id for row in fused[:10]] == [f"chunk-{k}" for k in range(6, 16)]
+    assert chat[:10] == fused[:10]
+    assert [row.chunk_id for row in chat[10:]] == [f"chunk-{k}" for k in range(1, 6)]
+    assert chat[10].dense_rank == 1
+    assert chat[10].sparse_rank is None
+    assert chat[10].score == round(get_settings().dense_weight / (get_settings().rrf_k + 1), 6)
+
+
+@pytest.mark.asyncio
 async def test_hybrid_search_end_to_end_and_attribution():
     """
     Verify Rule C-4 (parallel execution) and Rule C-5 (attribution metadata).
@@ -99,7 +136,7 @@ async def test_hybrid_search_end_to_end_and_attribution():
     _memory_store.reset()
 
     session_id = "test_hybrid_session"
-    await execute("INSERT INTO SESSIONS (session_id) VALUES ($1)", session_id)
+    await execute("INSERT INTO SESSIONS (session_id, user_id) VALUES ($1, $2)", session_id, "contract-user")
 
     doc_id = await fetchval(
         "INSERT INTO DOCUMENTS (session_id, filename, file_size, total_pages) VALUES ($1, $2, $3, $4) RETURNING id",
@@ -180,7 +217,7 @@ async def test_session_isolation_in_retrieval():
     _memory_store.reset()
 
     # Session A
-    await execute("INSERT INTO SESSIONS (session_id) VALUES ($1)", "session_A")
+    await execute("INSERT INTO SESSIONS (session_id, user_id) VALUES ($1, $2)", "session_A", "contract-user")
     doc_A = await fetchval(
         "INSERT INTO DOCUMENTS (session_id, filename, file_size, total_pages) VALUES ($1, $2, $3, $4) RETURNING id",
         "session_A", "doc_A.pdf", 100, 1
@@ -193,7 +230,7 @@ async def test_session_isolation_in_retrieval():
     await execute("INSERT INTO EMBEDDINGS (chunk_id, embedding, model_version) VALUES ($1, $2, $3)", chunk_A, emb_A, "test")
 
     # Session B
-    await execute("INSERT INTO SESSIONS (session_id) VALUES ($1)", "session_B")
+    await execute("INSERT INTO SESSIONS (session_id, user_id) VALUES ($1, $2)", "session_B", "contract-user")
     doc_B = await fetchval(
         "INSERT INTO DOCUMENTS (session_id, filename, file_size, total_pages) VALUES ($1, $2, $3, $4) RETURNING id",
         "session_B", "doc_B.pdf", 100, 1

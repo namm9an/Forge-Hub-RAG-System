@@ -78,13 +78,7 @@ def test_chunking_350_default_parameters():
 
 def test_hnsw_schema_and_cascade_ddl():
     from pathlib import Path
-    candidates = [
-        Path(__file__).resolve().parents[2] / "scripts" / "bootstrap.sql",
-        Path(__file__).resolve().parents[3] / "scripts" / "bootstrap.sql",
-        Path("scripts/bootstrap.sql").resolve(),
-    ]
-    bootstrap_file = next((p for p in candidates if p.is_file()), None)
-    assert bootstrap_file is not None, f"Could not locate scripts/bootstrap.sql from {__file__}"
+    bootstrap_file = Path(__file__).resolve().parents[2] / "scripts/bootstrap.sql"
     bootstrap_sql = bootstrap_file.read_text(encoding="utf-8")
 
     assert "USING hnsw (embedding vector_cosine_ops) WITH (m = 16, ef_construction = 64)" in bootstrap_sql

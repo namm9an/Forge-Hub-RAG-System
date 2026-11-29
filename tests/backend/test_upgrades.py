@@ -1,3 +1,5 @@
+"""Offline upgrade contracts; reranking cases exercise fallback scoring, not neural quality."""
+
 import pytest
 import numpy as np
 from pathlib import Path
@@ -39,21 +41,10 @@ def test_chunking_350_token_limit_and_defaults():
 
 def test_hnsw_schema_and_cascade_ddl():
     """Verify Upgrade 2: HNSW vector index and ON DELETE CASCADE in both bootstrap.sql and db.py SCHEMA_SQL."""
-    # Find bootstrap.sql from relative paths
-    bootstrap_candidates = [
-        Path("../../../scripts/bootstrap.sql"),
-        Path(__file__).resolve().parents[3] / "scripts" / "bootstrap.sql",
-        Path("scripts/bootstrap.sql"),
-    ]
-    bootstrap_sql = None
-    for p in bootstrap_candidates:
-        if p.exists():
-            bootstrap_sql = p.read_text(encoding="utf-8")
-            break
-
-    if bootstrap_sql:
-        assert "USING hnsw (embedding vector_cosine_ops) WITH (m = 16, ef_construction = 64)" in bootstrap_sql
-        assert "REFERENCES sessions(session_id) ON DELETE CASCADE" in bootstrap_sql
+    bootstrap = Path(__file__).resolve().parents[2] / "scripts/bootstrap.sql"
+    bootstrap_sql = bootstrap.read_text(encoding="utf-8")
+    assert "USING hnsw (embedding vector_cosine_ops) WITH (m = 16, ef_construction = 64)" in bootstrap_sql
+    assert "REFERENCES sessions(session_id) ON DELETE CASCADE" in bootstrap_sql
 
     # Always verify in app/db.py SCHEMA_SQL
     assert "USING hnsw (embedding vector_cosine_ops) WITH (m = 16, ef_construction = 64)" in SCHEMA_SQL
@@ -201,7 +192,7 @@ async def test_db_memory_store_session_cascading_deletion():
     _memory_store.reset()
 
     sid = "cascade_test_session"
-    await execute("INSERT INTO SESSIONS (session_id) VALUES ($1)", sid)
+    await execute("INSERT INTO SESSIONS (session_id, user_id) VALUES ($1, $2)", sid, "contract-user")
 
     doc_id = await fetchval(
         "INSERT INTO DOCUMENTS (session_id, filename, file_size, total_pages) VALUES ($1, $2, $3, $4) RETURNING id",
@@ -243,7 +234,7 @@ async def test_chat_stream_sse_and_chunked_formats():
     """Verify Upgrade 5: streaming supports both SSE (text/event-stream) and chunked transfer encoding."""
     _memory_store.reset()
     sid = "stream_format_session"
-    await execute("INSERT INTO SESSIONS (session_id) VALUES ($1)", sid)
+    await execute("INSERT INTO SESSIONS (session_id, user_id) VALUES ($1, $2)", sid, "contract-user")
 
     doc_id = await fetchval(
         "INSERT INTO DOCUMENTS (session_id, filename, file_size, total_pages) VALUES ($1, $2, $3, $4) RETURNING id",
