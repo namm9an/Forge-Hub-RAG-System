@@ -51,3 +51,10 @@ From the repository root, run `python -m pytest -q -c apps/backend/pyproject.tom
 for the offline suite. To run PostgreSQL checks, set `FORGE_HUB_TEST_DATABASE_URL` to a disposable
 loopback `forge_hub_test` database with pgvector, then add `--run-postgres`.
 See the [evaluation results](../../results/RAG_RESULTS.md) for the RAG benchmarks.
+
+## Embedding hardware
+
+MPNet selects its embedding device automatically by default. Set `EMBEDDING_DEVICE=cpu` or
+`EMBEDDING_DEVICE=cuda` to pin it. CUDA requires a CUDA-enabled PyTorch runtime. On a
+four-core local machine, `EMBEDDING_CPU_THREADS=4` with `EMBEDDING_WORKERS=1`
+lets one embedding job use four PyTorch threads at a time.

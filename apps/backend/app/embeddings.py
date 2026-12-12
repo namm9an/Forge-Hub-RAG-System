@@ -86,11 +86,12 @@ def get_model(settings) -> SentenceTransformer:
         if _model is None:
             import torch
 
-            torch.set_num_threads(1)
+            torch.set_num_threads(settings.embedding_cpu_threads)
             if torch.get_num_interop_threads() != 1:
                 torch.set_num_interop_threads(1)
             logger.info("Loading configured embedding model")
-            _model = SentenceTransformer(settings.embedding_model)
+            device = None if settings.embedding_device == "auto" else settings.embedding_device
+            _model = SentenceTransformer(settings.embedding_model, device=device)
     return _model
 
 
@@ -107,6 +108,9 @@ def _as_pgvector(vec: List[float]) -> str:
 
 
 def _encode_texts(model: SentenceTransformer, texts: List[str], batch_size: int = 16) -> List[List[float]]:
+    import torch
+
+    torch.init_num_threads()
     output = model.encode(
         texts, batch_size=batch_size, convert_to_numpy=True,
         show_progress_bar=False, normalize_embeddings=True,

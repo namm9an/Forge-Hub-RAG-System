@@ -9,6 +9,32 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from app.config import Settings
 
 
+@pytest.mark.parametrize(("device", "constructor_device", "threads"), [
+    ("auto", None, 1),
+    ("cpu", "cpu", 4),
+    ("cuda", "cuda", 4),
+])
+def test_embedding_model_load_honors_device_and_cpu_threads(monkeypatch, device, constructor_device, threads):
+    import torch
+    from app import embeddings
+
+    model = object()
+    calls = []
+
+    def load(model_name, *, device):
+        calls.append((model_name, device))
+        return model
+
+    monkeypatch.setattr(embeddings, "_model", None)
+    monkeypatch.setattr(embeddings, "SentenceTransformer", load)
+    monkeypatch.setattr(torch, "set_num_threads", calls.append)
+    monkeypatch.setattr(torch, "get_num_interop_threads", lambda: 1)
+    settings = Settings(embedding_device=device, embedding_cpu_threads=threads)
+
+    assert embeddings.get_model(settings) is model
+    assert calls == [threads, (settings.embedding_model, constructor_device)]
+
+
 @pytest.mark.asyncio
 async def test_model_warmup_rejects_heuristic_reranking():
     from app.model_readiness import warmup_models

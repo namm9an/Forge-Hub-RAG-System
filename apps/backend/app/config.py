@@ -45,6 +45,8 @@ class Settings(BaseSettings):
 
     # RAG Engine Parameters
     embedding_model: str = Field(default="sentence-transformers/all-mpnet-base-v2", description="Embedding model name")
+    embedding_device: Literal["auto", "cpu", "cuda"] = "auto"
+    embedding_cpu_threads: int = Field(default=1, ge=1, description="PyTorch threads per embedding operation")
     embedding_dimension: Literal[768] = Field(default=768, description="Matches the versioned vector schema")
     top_k_results: int = Field(default=5, description="Default number of top candidates retrieved")
     similarity_threshold: float = Field(default=0.35, description="Confidence threshold for evidence gating")
