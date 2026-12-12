@@ -17,6 +17,8 @@
     />
     <link rel="icon" href="mark.svg" />
     <link rel="stylesheet" href="style.css" />
+    <script defer src="lenis.js"></script>
+    <script defer src="motion.js"></script>
   </head>
   <body id="top">
     <a class="skip" href="#main">Skip to content</a>
@@ -30,7 +32,9 @@
       <section class="hero">
         <div class="intro">
           <h1>Every answer<br />has a source.</h1>
-          <a class="action" href="#proof">Read the answer <span aria-hidden="true">↗</span></a>
+          <a class="action" href="#hero-image"
+            >Reveal the source <span aria-hidden="true">↗</span></a
+          >
         </div>
         <figure
           id="hero-image"
@@ -44,6 +48,12 @@
               alt="Page 3 of RFC 6585, with section 4 on 429 Too Many Requests."
             />
             <div class="line"></div>
+            <div class="cover" aria-hidden="true">
+              <canvas width="1080" height="1350"></canvas>
+              <div class="coverTitle">RFC 6585<small>Additional HTTP Status Codes</small></div>
+              <span class="publisher">IETF &nbsp; / &nbsp; April 2012</span>
+            </div>
+            <div class="glass" aria-hidden="true"><canvas width="495" height="1350"></canvas></div>
           </div>
           <figcaption>RFC 6585 <span>Page 3 &nbsp; / &nbsp; §4</span></figcaption>
         </figure>
@@ -55,10 +65,13 @@
             <h2>Which header may tell a client how long to wait after a 429?</h2>
             <p class="answer">
               The 429 Too Many Requests response may include a <strong>Retry‑After</strong> header
-              that tells the client how long to wait before sending another request<a
-                href="#source"
-                aria-label="Source 1, RFC 6585, page 3"
-                >[1]</a
+              that tells the client how long to wait before sending another request<button
+                id="cite"
+                aria-label="Highlight source 1, RFC 6585, page 3"
+                aria-controls="source"
+                aria-pressed="false"
+              >
+                [1]</button
               >.
             </p>
             <small>Recorded answer</small>
