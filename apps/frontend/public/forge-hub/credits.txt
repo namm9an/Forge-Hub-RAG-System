@@ -1,0 +1,7 @@
+RFC 6585, Additional HTTP Status Codes, M. Nottingham and R. Fielding, April 2012.
+Page 3 and excerpts. Copyright (c) 2012 IETF Trust and the persons identified as the document authors. All rights reserved.
+https://www.rfc-editor.org/rfc/rfc6585
+https://trustee.ietf.org/license-info/
+
+Melodrama Medium served by Fontshare. https://www.fontshare.com/fonts/melodrama
+Nunito Regular via Fontsource. See nunito-license.txt.
