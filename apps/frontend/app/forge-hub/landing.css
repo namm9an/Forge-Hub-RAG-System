@@ -1,19 +1,21 @@
+@import url('https://api.fontshare.com/v2/css?f[]=melodrama@500&display=swap');
 @font-face {
   font-family: Nunito;
-  src: url(nunito.woff2);
+  src: url(/forge-hub/nunito.woff2);
   font-display: swap;
 }
-:root {
+
+.landing {
   --ink: #24201c;
   --paper: #eae7dc;
   --coral: #e85a4f;
   --edge: clamp(28px, 6vw, 140px);
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
 }
-* {
+:where(.landing) * {
   box-sizing: border-box;
 }
-body {
+.landing {
   margin: 0;
   background: var(--paper);
   color: var(--ink);
@@ -21,84 +23,85 @@ body {
     17px/1.5 Nunito,
     sans-serif;
 }
-header,
-section,
-.foot {
+:where(.landing) header,
+:where(.landing) section,
+:where(.landing) .foot {
   width: min(1440px, 100% - var(--edge) * 2);
   margin: auto;
 }
-header,
-.foot,
-nav,
-.brand,
-.action,
-figcaption {
+:where(.landing) header,
+:where(.landing) .foot,
+:where(.landing) nav,
+:where(.landing) .brand,
+:where(.landing) .action,
+:where(.landing) figcaption {
   display: flex;
   align-items: center;
 }
-header,
-.foot,
-figcaption {
+:where(.landing) header,
+:where(.landing) .foot,
+:where(.landing) figcaption {
   justify-content: space-between;
 }
-header {
+:where(.landing) header {
   height: 94px;
   border-bottom: 1px solid #24201c40;
 }
-.brand {
+:where(.landing) .brand {
   font: 500 32px/1 Melodrama;
   gap: 10px;
   letter-spacing: -1px;
 }
-.brand img {
+:where(.landing) .brand img {
   width: 31px;
+  height: auto;
 }
-nav {
+:where(.landing) nav {
   gap: 36px;
   font-size: 16px;
 }
-a,
-button,
-mark {
+:where(.landing) a,
+:where(.landing) button,
+:where(.landing) mark {
   color: inherit;
   background: none;
   border: 0;
   font: inherit;
 }
-a {
+:where(.landing) a {
   text-decoration: none;
 }
-nav a,
-article a,
-details a {
+:where(.landing) nav a,
+:where(.landing) article a,
+:where(.landing) details a {
   background: linear-gradient(currentColor, currentColor) no-repeat left bottom/0 1px;
   transition: background-size 0.14s;
 }
-nav a:hover,
-article a,
-details a {
+:where(.landing) nav a:hover,
+:where(.landing) article a,
+:where(.landing) details a {
   background-size: 100% 1px;
 }
-article a:hover,
-details a:hover {
+:where(.landing) article a:hover,
+:where(.landing) details a:hover {
   background-size: 0 1px;
 }
-:focus-visible,
-#hero-image:focus-visible {
+:where(.landing) :focus-visible,
+:where(.landing) #hero-image:focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: 5px;
 }
-.skip {
+:where(.landing) .skip {
   position: absolute;
   top: -100px;
   background: var(--paper);
   padding: 15px;
   z-index: 4;
 }
-.skip:focus {
+:where(.landing) .skip:focus {
   top: 4px;
 }
-.hero {
+:where(.landing) .hero {
   display: grid;
   grid-template-columns: 54% 46%;
   min-height: calc(100svh - 94px);
@@ -106,12 +109,12 @@ details a:hover {
   position: relative;
   padding-block: 52px 64px;
 }
-h1,
-h2,
-b,
-.coverTitle,
-blockquote,
-li {
+:where(.landing) h1,
+:where(.landing) h2,
+:where(.landing) b,
+:where(.landing) .coverTitle,
+:where(.landing) blockquote,
+:where(.landing) li {
   font:
     500 clamp(42px, 4.4vw, 76px) / 1.04 Melodrama,
     serif;
@@ -119,14 +122,14 @@ li {
   margin: 0;
   text-wrap: balance;
 }
-h1 {
+:where(.landing) h1 {
   font-size: clamp(52px, 7.35vw, 122px);
   line-height: 1.01;
 }
-.intro {
+:where(.landing) .intro {
   padding-bottom: 5vh;
 }
-.action {
+:where(.landing) .action {
   display: inline-flex;
   gap: 30px;
   margin-top: 40px;
@@ -139,40 +142,28 @@ h1 {
     transform 0.12s,
     box-shadow 0.14s;
 }
-.action span {
+:where(.landing) .action span {
   font: 22px/1 Arial;
   transition: transform 0.22s var(--ease);
 }
-.action:hover span {
+:where(.landing) .action:hover span {
   transform: translate(2px, -2px);
 }
-.action:hover {
+:where(.landing) .action:hover {
   box-shadow:
     inset 0 0 0 2px var(--ink),
     inset 0 0 0 3px var(--paper);
 }
-.action:active {
+:where(.landing) .action:active {
   transform: scale(0.97);
 }
-.down {
-  position: absolute;
-  bottom: 38px;
-  font: 28px/44px Arial;
-  width: 44px;
-  text-align: center;
-  border: 1px solid;
-  border-radius: 50%;
-}
-.down:hover {
-  background: var(--ink);
-  color: var(--paper);
-}
-figure {
+
+:where(.landing) figure {
   width: min(96%, 54vh, 590px);
   margin: auto;
   position: relative;
 }
-.paper {
+:where(.landing) .paper {
   position: relative;
   aspect-ratio: 4/5;
   background: var(--paper);
@@ -183,65 +174,65 @@ figure {
   overflow: hidden;
   isolation: isolate;
 }
-.scan,
-canvas,
-.cover,
-.glass {
+:where(.landing) .scan,
+:where(.landing) canvas,
+:where(.landing) .cover,
+:where(.landing) .glass {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
 }
-.scan {
+:where(.landing) .scan {
   mix-blend-mode: multiply;
   transform: scale(1.23);
   transform-origin: 50% 36%;
 }
-.cover,
-.glass {
+:where(.landing) .cover,
+:where(.landing) .glass {
   pointer-events: none;
   transition:
     transform 0.42s var(--ease),
     clip-path 0.42s var(--ease);
 }
-.cover {
+:where(.landing) .cover {
   background: var(--paper);
   display: none;
 }
-.ready .cover,
-.ready .glass {
+:where(.landing) .ready .cover,
+:where(.landing) .ready .glass {
   display: block;
 }
-.coverTitle,
-.publisher {
+:where(.landing) .coverTitle,
+:where(.landing) .publisher {
   position: absolute;
   left: 7%;
   top: 6%;
   font-size: clamp(34px, 3.7vw, 66px);
 }
-.coverTitle small,
-.publisher,
-figcaption,
-small {
+:where(.landing) .coverTitle small,
+:where(.landing) .publisher,
+:where(.landing) figcaption,
+:where(.landing) small {
   font: 14px/1.45 Nunito;
   letter-spacing: 0;
 }
-.coverTitle small {
+:where(.landing) .coverTitle small {
   display: block;
   margin-top: 7px;
 }
-.publisher {
+:where(.landing) .publisher {
   top: auto;
   bottom: 5%;
 }
-.glass {
+:where(.landing) .glass {
   display: none;
   left: auto;
   width: 45.83%;
   box-shadow: -7px 1px 14px #24201c33;
   border-left: 2px solid #eae7dce0;
 }
-.glass:after {
+:where(.landing) .glass:after {
   content: '';
   position: absolute;
   inset: 0;
@@ -255,78 +246,78 @@ small {
   );
   box-shadow: inset 4px 0 6px #eae7dc90;
 }
-.line {
+:where(.landing) .line {
   position: absolute;
   inset: 31.4% 5% 60% 5%;
   border: solid var(--ink);
   border-width: 1px 0 1px 3px;
   opacity: 0;
 }
-.scrolling .cover,
-.scrolling .glass {
+:where(.landing) .scrolling .cover,
+:where(.landing) .scrolling .glass {
   transition: none;
 }
-.glass {
+:where(.landing) .glass {
   transform: translateX(calc(var(--advance, 0) * 105%));
 }
-.cover {
+:where(.landing) .cover {
   clip-path: inset(0 0 0 calc(100% * var(--advance, 0)));
   transform: translateY(calc(-24px * var(--advance, 0)));
 }
-.revealed .line {
+:where(.landing) .revealed .line {
   opacity: 1;
   transition: opacity 0.2s 0.25s;
 }
-figcaption {
+:where(.landing) figcaption {
   margin-top: 20px;
 }
-section:not(.hero) {
+:where(.landing) section:not(.hero) {
   padding-block: clamp(80px, 11vw, 185px);
   border-top: 1px solid #24201c40;
 }
-.pair,
-#faq,
-.clips,
-.metrics {
+:where(.landing) .pair,
+:where(.landing) #faq,
+:where(.landing) .clips,
+:where(.landing) .metrics {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 8%;
 }
-.pair {
+:where(.landing) .pair {
   align-items: center;
 }
-.answer {
+:where(.landing) .answer {
   font-size: 20px;
   max-width: 42ch;
   margin: 32px 0 8px;
 }
-button,
-summary {
+:where(.landing) button,
+:where(.landing) summary {
   cursor: pointer;
 }
-button {
+:where(.landing) button {
   padding: 3px 6px;
   text-decoration: underline;
 }
-button[aria-pressed='true'],
-button:hover {
+:where(.landing) button[aria-pressed='true'],
+:where(.landing) main button:hover {
   color: var(--paper);
   background: var(--ink);
 }
-article {
+:where(.landing) article {
   padding: 8% 6%;
   position: relative;
 }
-blockquote {
+:where(.landing) blockquote {
   font-size: clamp(29px, 2.75vw, 52px);
   line-height: 1.32;
   margin: 26px 0;
 }
-article span {
+:where(.landing) article span {
   display: block;
   min-height: 26px;
 }
-article.selected:before {
+:where(.landing) article.selected:before {
   content: '';
   position: absolute;
   inset: 0 auto 0 0;
@@ -341,101 +332,101 @@ article.selected:before {
     transform: scaleY(0.1);
   }
 }
-.selected mark {
+:where(.landing) .selected mark {
   text-decoration: underline;
   text-decoration-thickness: 1px;
   text-underline-offset: 4px;
 }
-.metrics {
+:where(.landing) .metrics {
   margin: 90px 0 40px;
   border-top: 1px solid #24201c40;
   padding-top: 32px;
 }
-b,
-li {
+:where(.landing) b,
+:where(.landing) li {
   display: block;
   font-size: 36px;
   margin-bottom: 10px;
 }
-details {
+:where(.landing) details {
   border-top: 1px solid #24201c55;
 }
-summary {
+:where(.landing) summary {
   padding: 20px 0;
   list-style: none;
   font-size: 19px;
 }
-summary:after {
+:where(.landing) summary:after {
   content: '+';
   float: right;
 }
-details[open] summary:after {
+:where(.landing) details[open] summary:after {
   content: '−';
 }
-details p {
+:where(.landing) details p {
   max-width: 67ch;
   margin: 0 0 25px;
 }
-.problem,
-.close {
+:where(.landing) .problem,
+:where(.landing) .close {
   text-align: center;
 }
-.clips {
+:where(.landing) .clips {
   margin: 65px auto 48px;
   gap: 4%;
 }
-.crop {
+:where(.landing) .crop {
   margin-top: 16px;
   aspect-ratio: 4/1;
-  background: url(page.png) 18% 44% / 245% auto;
+  background: url(/forge-hub/page.png) 18% 44% / 245% auto;
   mix-blend-mode: multiply;
   box-shadow: 0 8px 20px #24201c22;
 }
-.crop {
+:where(.landing) .crop {
   background-color: var(--paper);
   background-blend-mode: multiply;
   background-size: 195% auto;
   background-position: 12% 44.1%;
 }
-.rule {
+:where(.landing) .rule {
   background-size: 126% auto;
   background-position: 50% 32.9%;
 }
-.inside {
+:where(.landing) .inside {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 44px;
 }
-.excerpt {
+:where(.landing) .excerpt {
   padding-left: 28px;
   border-left: 2px solid;
 }
-.excerpt span {
+:where(.landing) .excerpt span {
   float: right;
 }
-.excerpt a {
+:where(.landing) .excerpt a {
   text-decoration: underline;
 }
-.excerpt mark {
+:where(.landing) .excerpt mark {
   border-bottom: 1px solid;
 }
 @media (max-width: 850px) {
-  .inside {
+  :where(.landing) .inside {
     grid-template-columns: 1fr;
   }
 }
-ol {
+:where(.landing) ol {
   display: flex;
   gap: 5%;
   padding: 0;
   margin: 64px 0 0;
   counter-reset: step;
 }
-li {
+:where(.landing) li {
   flex: 1;
   counter-increment: step;
 }
-li:before {
+:where(.landing) li:before {
   display: block;
   content: '0' counter(step);
   font: 16px Nunito;
@@ -443,7 +434,7 @@ li:before {
   padding-bottom: 14px;
   margin-bottom: 25px;
 }
-.stairs {
+:where(.landing) .stairs {
   height: 200px;
   display: flex;
   flex-direction: column;
@@ -451,7 +442,7 @@ li:before {
   justify-content: flex-start;
   overflow: hidden;
 }
-.stairs i {
+:where(.landing) .stairs i {
   height: 28px;
   width: 100%;
   background: var(--paper);
@@ -459,114 +450,112 @@ li:before {
   position: relative;
   z-index: 3;
 }
-.stairs i:nth-child(2) {
+:where(.landing) .stairs i:nth-child(2) {
   width: 84%;
   z-index: 2;
 }
-.stairs i:last-child {
+:where(.landing) .stairs i:last-child {
   width: 68%;
   z-index: 1;
 }
-.bottom {
+:where(.landing) .bottom {
   transform: rotate(180deg);
 }
-.foot {
+:where(.landing) .foot {
   min-height: 230px;
   padding-bottom: 36px;
 }
-.foot .brand {
+:where(.landing) .foot .brand {
   font-size: clamp(50px, 8vw, 140px);
 }
-.foot img {
+:where(.landing) .foot img {
   width: 0.9em;
 }
 @media (max-width: 850px) {
-  header {
+  :where(.landing) header {
     height: 80px;
   }
-  .brand {
+  :where(.landing) .brand {
     font-size: 25px;
   }
-  nav {
+  :where(.landing) nav {
     gap: 16px;
     font-size: 14px;
   }
-  .hero,
-  .pair,
-  #faq,
-  .clips,
-  .metrics {
+  :where(.landing) .hero,
+  :where(.landing) .pair,
+  :where(.landing) #faq,
+  :where(.landing) .clips,
+  :where(.landing) .metrics {
     grid-template-columns: 1fr;
     gap: 36px;
   }
-  .hero {
+  :where(.landing) .hero {
     text-align: center;
   }
-  .intro {
+  :where(.landing) .intro {
     padding: 0;
   }
-  .down {
-    display: none;
-  }
-  figure {
+
+  :where(.landing) figure {
     width: min(90%, 440px);
   }
-  .coverTitle {
+  :where(.landing) .coverTitle {
     text-align: left;
   }
-  .foot,
-  ol {
+  :where(.landing) .foot,
+  :where(.landing) ol {
     flex-direction: column;
     align-items: start;
     gap: 24px;
   }
-  .metrics {
+  :where(.landing) .metrics {
     margin-top: 44px;
   }
-  ol {
+  :where(.landing) ol {
     margin-top: 36px;
   }
-  li {
+  :where(.landing) li {
     width: 100%;
   }
 }
 @media (max-width: 540px) {
-  header nav a:nth-child(2) {
+  :where(.landing) header nav a:nth-child(2) {
     display: none;
   }
-  h1 {
+  :where(.landing) h1 {
     font-size: 12vw;
   }
-  .brand {
+  :where(.landing) .brand {
     gap: 5px;
   }
-  .brand img {
+  :where(.landing) .brand img {
     width: 24px;
   }
-  .coverTitle small,
-  .publisher {
+  :where(.landing) .coverTitle small,
+  :where(.landing) .publisher {
     font-size: 11px;
   }
-  .coverTitle {
+  :where(.landing) .coverTitle {
     font-size: 27px;
   }
-  .action {
+  :where(.landing) .action {
     margin-top: 24px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *:before,
-  *:after {
+  :where(.landing) *,
+  :where(.landing) *:before,
+  :where(.landing) *:after {
     animation: none !important;
     transition: none !important;
   }
 }
-.skip {
+:where(.landing) .skip {
   left: var(--edge);
 }
 @media (prefers-reduced-motion: no-preference) {
-  .ready .paper {
+  :where(.landing) .ready .paper {
     animation: arrive 0.22s var(--ease);
   }
   @keyframes arrive {
@@ -575,19 +564,69 @@ li:before {
     }
   }
 }
-.crop {
+:where(.landing) .crop {
   background-size: 190% auto;
   background-position: 12% 43.5%;
 }
-.rule {
+:where(.landing) .rule {
   background-size: 126% auto;
   background-position: 50% 33.7%;
 }
-.coverTitle,
-.publisher {
+:where(.landing) .coverTitle,
+:where(.landing) .publisher {
   opacity: clamp(0, 1 - var(--advance, 0) * 16, 1);
 }
-.excerpt h3 {
+:where(.landing) .excerpt h3 {
   font: 500 30px/1.25 Melodrama;
   margin-bottom: 16px;
+}
+
+:where(.landing) .magnetic[data-active] {
+  cursor: none;
+}
+:where(.landing) .magnetic .lens {
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  z-index: 2;
+  transform: translate(calc(var(--x, 0px) - 50%), calc(var(--y, 0px) - 50%));
+  transition:
+    width 0.5s cubic-bezier(0.33, 1, 0.68, 1),
+    height 0.5s cubic-bezier(0.33, 1, 0.68, 1);
+}
+:where(.landing) .magnetic[data-active] .lens {
+  width: 150px;
+  height: 150px;
+}
+:where(.landing) .lens > span {
+  left: 50%;
+  top: 50%;
+  width: var(--word-width);
+  height: var(--word-height);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform: translate(calc(-1 * var(--x)), calc(-1 * var(--y)));
+}
+
+:where(.landing) .opening canvas:not([data-ready]) {
+  background: url(/forge-hub/sphere-still.jpg) center bottom/100% 100% no-repeat;
+}
+
+:where(.landing) .opening {
+  --night: #0d0405;
+  --gold: #ffc365;
+  color: var(--gold);
+  background: radial-gradient(ellipse at 50% 90%, #190b03, var(--night) 78%);
+}
+:where(.landing) .opening button {
+  background: var(--night);
+}
+:where(.landing) .opening button:focus-visible {
+  outline-color: var(--gold);
+}
+:where(.landing) .opening button:hover {
+  color: var(--night);
+  background: var(--gold);
 }
