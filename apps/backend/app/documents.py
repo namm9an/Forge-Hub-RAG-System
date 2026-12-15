@@ -61,26 +61,33 @@ def recursive_token_chunk(text: str, max_tokens: int = 350, overlap_tokens: int 
     ends = [end for _, end in offsets]
     chunks = []
     start_index, start_char = 0, 0
+    covered = 0
     while start_index < len(offsets):
         end_index = min(start_index + capacity, len(offsets))
         end_char = offsets[end_index][0] if end_index < len(offsets) else len(text)
         if end_index < len(offsets):
-            segment = text[start_char:end_char]
+            # A boundary inside the overlap would emit a suffix of the last chunk.
+            segment = text[covered:end_char]
             boundaries = list(re.finditer(r"\n\s*\n|(?<=[.!?])\s+", segment))
-            if not boundaries:
+            if not boundaries or not segment[:boundaries[-1].end()].strip():
                 boundaries = list(re.finditer(r"\s+", segment))
             if boundaries and segment[:boundaries[-1].end()].strip():
-                end_char = start_char + boundaries[-1].end()
+                end_char = covered + boundaries[-1].end()
         # Re-encoding a subword boundary can change its tokenization; verify every result.
         while end_char > start_char and count_tokens(text[start_char:end_char], tokenizer) > max_tokens:
             end_index -= 1
             end_char = min(end_char, offsets[end_index][0])
+        if start_char < covered and (end_char <= covered or not text[covered:end_char].strip()):
+            # Re-encoding an overlapping subword can consume the entire budget.
+            start_index, start_char = bisect_right(ends, covered), covered
+            continue
         if end_char <= start_char:
             raise ValueError("The token budget cannot represent the next source character")
         content = text[start_char:end_char]
         chunks.append((content, count_tokens(content, tokenizer)))
         if end_char == len(text):
             break
+        covered = end_char
         consumed = bisect_right(ends, end_char)
         next_index = max(start_index + 1, consumed - min(overlap_tokens, capacity - 1))
         if overlap_tokens == 0:
@@ -358,7 +365,7 @@ async def upload_documents(
                     )
                     await execute(
                         "INSERT INTO embeddings (chunk_id, embedding, model_version) VALUES ($1, $2::vector, $3)",
-                        chunk_id, _as_pgvector(vector), settings.embedding_model,
+                        chunk_id, _as_pgvector(vector, settings.embedding_dimension), settings.embedding_model,
                     )
             results.append({"document_id": str(doc_id), "filename": document["filename"],
                             "total_pages": document["total_pages"], "chunks_created": len(document["chunks"])})

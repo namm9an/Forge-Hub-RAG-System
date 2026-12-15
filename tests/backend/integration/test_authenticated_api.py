@@ -230,3 +230,40 @@ async def test_chat_cannot_write_to_replacement_session(authenticated_database, 
             assert response.status_code == 404
         assert len(replacements) == 1
         assert await connection.fetchval("SELECT COUNT(*) FROM chat_history WHERE session_id='replaced'") == 0
+
+
+async def test_bge_pdf_upload_and_owned_vector_search(authenticated_database, monkeypatch):
+    import numpy as np
+    from app import embeddings
+    from tests.rag_eval.benchmark_rag import generate_benchmark_pdf
+
+    credentials, connection = authenticated_database
+    cfg = app.dependency_overrides[get_settings]()
+    settings = Settings(**{**cfg.model_dump(exclude={"embedding_dimension"}), "embedding_model": "BAAI/bge-m3"})
+    app.dependency_overrides[get_settings] = lambda: settings
+    monkeypatch.setattr(db, "get_settings", lambda: settings)
+    # Empty rollback-owned schema, independent from the default MPNet fixture.
+    import uuid
+    schema = "forge_hub_test_" + uuid.uuid4().hex
+    await connection.execute(f'CREATE SCHEMA "{schema}"')
+    await connection.execute(f'SET LOCAL search_path TO "{schema}",public')
+    await db.ensure_schema()
+    monkeypatch.setattr(embeddings._model, "get_embedding_dimension", lambda: 1024, raising=False)
+    monkeypatch.setattr(embeddings._model, "encode", lambda texts, **kwargs: np.eye(len(texts), 1024))
+    session = "bge-upload"
+    headers = credentials("alice")
+    pdf = generate_benchmark_pdf(["The archive retains each journal entry for 42 days."])
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        upload = await client.post("/api/documents/upload", headers=headers, params={"session_id": session},
+                                   files={"files": ("archive.pdf", pdf, "application/pdf")})
+        assert upload.status_code == 200, upload.text
+        assert await connection.fetchval(
+            "SELECT COUNT(*) FROM embeddings WHERE vector_dims(embedding)=1024 AND model_version='BAAI/bge-m3'"
+        ) == 1
+        query = {"session_id": session, "query": "journal"}
+        response = await client.post("/api/search/hybrid", headers=headers, json=query)
+        assert response.status_code == 200, response.text
+        hit, = response.json()["results"]
+        assert hit["dense_score"] == 1 and hit["filename"] == "archive.pdf"
+        denied = await client.post("/api/search/hybrid", headers=credentials("bob"), json=query)
+        assert denied.status_code == 404

@@ -169,7 +169,7 @@ async def retrieve_candidates(
 ) -> List[SearchResultItem]:
     """One owner-scoped retrieval path shared by search and chat."""
     model = await get_model_async(settings)
-    query_vector = _as_pgvector(await embed_query(model, query, cache_owner=user_id))
+    query_vector = _as_pgvector(await embed_query(model, query, cache_owner=user_id), settings.embedding_dimension)
     dense, sparse = await asyncio.gather(
         _dense_search(query_vector, session_id, candidate_k, user_id=user_id),
         _sparse_search(query, session_id, candidate_k, user_id=user_id),

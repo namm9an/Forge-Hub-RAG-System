@@ -45,7 +45,7 @@ import jwt
 import numpy as np
 import uvicorn
 
-from app.config import Settings, get_settings
+from app.config import BGE_RERANKER, Settings, get_settings
 
 
 @dataclass(frozen=True)
@@ -253,9 +253,9 @@ async def isolated_http(settings, startup_timeout):
                 stack.enter_context(patch.object(module, "get_settings", lambda: settings))
             await database.ensure_schema()
             gating = importlib.import_module("app.gating")
-            reranker = gating.get_reranker(settings.reranker_model, settings.reranker_max_length)
+            reranker = gating.get_reranker(settings.reranker_model, settings.reranker_max_length, settings.reranker_device)
             observed_inference = Counter()
-            original_rerank = reranker._rerank
+            original_rerank = reranker.rerank
 
             def observed_rerank(*args, **kwargs):
                 # Record the actual inference backend for the loopback run.
@@ -263,7 +263,7 @@ async def isolated_http(settings, startup_timeout):
                 observed_inference[reranker.backend] += 1
                 return result
 
-            stack.enter_context(patch.object(reranker, "_rerank", observed_rerank))
+            stack.enter_context(patch.object(reranker, "rerank", observed_rerank))
             app = importlib.import_module("app.main").create_app()
             app.dependency_overrides[get_settings] = lambda: settings
             server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port,
@@ -739,9 +739,10 @@ async def run(args):
                 observed = dict(inference - before)
                 result["observed_reranker_calls"] = observed
                 requires_rerank = name not in {"sustained-read", "sustained-upload"}
-                if (requires_rerank and not observed.get("flashrank")) or any(key != "flashrank" for key in observed):
+                expected = "bge" if settings.reranker_model == BGE_RERANKER else "flashrank"
+                if (requires_rerank and not observed.get(expected)) or any(key != expected for key in observed):
                     result["status"] = "FAIL"
-                    result["model_status"] = "Neural inference missing or a heuristic fallback was observed"
+                    result["model_status"] = "Configured neural ranking missing or a fallback was observed"
                 report["workloads"][name] = result
                 print(f"{name}: {result.get('status', result.get('summary', {}).get('status'))}", flush=True)
     except Exception as error:

@@ -17,11 +17,12 @@ def indexed_vector_cache(path, model, settings):
     import sentence_transformers
     import torch
     from huggingface_hub import try_to_load_from_cache
+    from app.config import BGE_ENCODER, BGE_REVISION
 
     name = settings.embedding_model
     encoder = model._first_module().auto_model.config
     weights = try_to_load_from_cache(name, "model.safetensors")
-    revision = (getattr(encoder, "_commit_hash", None)
+    revision = (BGE_REVISION if name == BGE_ENCODER else getattr(encoder, "_commit_hash", None)
                 or (Path(weights).resolve().name if isinstance(weights, str) else encoder.name_or_path))
     content = inspect.getsource(embeddings._encode_texts)
     profile = hashlib.sha256(
@@ -39,7 +40,7 @@ def indexed_vector_cache(path, model, settings):
         for key, text in zip(keys, texts, strict=True):
             row = cache.execute("SELECT value FROM vectors WHERE key=?", (key,)).fetchone()
             if row:
-                values[key] = np.frombuffer(row[0], dtype="<f8", count=768).tolist()
+                values[key] = np.frombuffer(row[0], dtype="<f8", count=settings.embedding_dimension).tolist()
             else:
                 missing[key] = text
         if missing:

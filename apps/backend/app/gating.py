@@ -12,6 +12,8 @@ import re
 import threading
 from typing import List, Dict, Any, Tuple, Optional, Union
 from loguru import logger
+from .bge import BGEReranker
+from .config import BGE_RERANKER
 from .schemas import ConfidenceLevel, SearchResultItem, Source
 
 REFUSAL_MESSAGE = "The provided documents do not contain sufficient context to answer this question."
@@ -319,15 +321,21 @@ class CrossEncoderReranker:
         return items[:top_k] if top_k else items
 
 
-_global_reranker: Optional[CrossEncoderReranker] = None
+_global_reranker: Optional[Union[CrossEncoderReranker, BGEReranker]] = None
 _reranker_init_lock = threading.Lock()
 
 
-def get_reranker(model_name: str = "ms-marco-TinyBERT-L-2-v2", max_length: int = 512) -> CrossEncoderReranker:
+def get_reranker(
+    model_name: str = "ms-marco-TinyBERT-L-2-v2", max_length: int = 512, device: str = "auto",
+) -> Union[CrossEncoderReranker, BGEReranker]:
     global _global_reranker
     with _reranker_init_lock:
-        if _global_reranker is None or (_global_reranker.model_name, _global_reranker.max_length) != (model_name, max_length):
-            _global_reranker = CrossEncoderReranker(model_name=model_name, max_length=max_length)
+        if (not _global_reranker or _global_reranker.model_name != model_name
+                or _global_reranker.max_length != max_length or getattr(_global_reranker, "device", device) != device):
+            if model_name == BGE_RERANKER:
+                _global_reranker = BGEReranker(CrossEncoderReranker(max_length=max_length), device)
+            else:
+                _global_reranker = CrossEncoderReranker(model_name=model_name, max_length=max_length)
     return _global_reranker
 
 

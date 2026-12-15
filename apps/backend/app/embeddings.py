@@ -14,7 +14,7 @@ import numpy as np
 from sentence_transformers import SentenceTransformer
 
 from .auth import Principal, require_user
-from .config import get_settings, Settings
+from .config import BGE_ENCODER, BGE_REVISION, get_settings, Settings
 from .db import execute, fetch, transaction
 from .sessions import authorize_session
 
@@ -91,7 +91,19 @@ def get_model(settings) -> SentenceTransformer:
                 torch.set_num_interop_threads(1)
             logger.info("Loading configured embedding model")
             device = None if settings.embedding_device == "auto" else settings.embedding_device
-            _model = SentenceTransformer(settings.embedding_model, device=device)
+            if settings.embedding_model == BGE_ENCODER:
+                from .bge import select_device
+
+                encoder = SentenceTransformer(
+                    BGE_ENCODER, revision=BGE_REVISION, device=select_device(settings.embedding_device, 3),
+                    trust_remote_code=False, model_kwargs={"weights_only": True, "use_safetensors": False},
+                )
+                if encoder.get_embedding_dimension() != 1024:
+                    raise ValueError("Unexpected BGE-M3 encoder dimension")
+                encoder.max_seq_length = 384
+                _model = encoder
+            else:
+                _model = SentenceTransformer(settings.embedding_model, device=device)
     return _model
 
 
@@ -100,10 +112,10 @@ async def get_model_async(settings) -> SentenceTransformer:
     return model if model is not None else await run_blocking(get_model, settings)
 
 
-def _as_pgvector(vec: List[float]) -> str:
+def _as_pgvector(vec: List[float], dimension: int = 768) -> str:
     values = np.asarray(vec, dtype=np.float64)
-    if values.shape != (768,) or not np.isfinite(values).all():
-        raise ValueError("Expected one finite 768-dimensional vector")
+    if values.shape != (dimension,) or not np.isfinite(values).all():
+        raise ValueError(f"Expected one finite {dimension}-dimensional vector")
     return "[" + ",".join(f"{v:.8f}" for v in values) + "]"
 
 
@@ -116,7 +128,8 @@ def _encode_texts(model: SentenceTransformer, texts: List[str], batch_size: int 
         show_progress_bar=False, normalize_embeddings=True,
     )
     vectors = np.asarray(output, dtype=np.float64)
-    if vectors.shape != (len(texts), 768) or not np.isfinite(vectors).all():
+    dimension = model.get_embedding_dimension() if hasattr(model, "get_embedding_dimension") else 768
+    if dimension not in (768, 1024) or vectors.shape != (len(texts), dimension) or not np.isfinite(vectors).all():
         raise ValueError("Embedding model returned invalid vector dimensions or values")
     if not np.allclose(np.linalg.norm(vectors, axis=1), 1.0, atol=1e-4, rtol=1e-4):
         raise ValueError("Embedding model must return normalized nonzero vectors")
@@ -270,6 +283,6 @@ async def generate_all_missing(
                     VALUES ($1, $2::vector, $3)
                     ON CONFLICT (chunk_id) DO NOTHING
                     """,
-                    row["id"], _as_pgvector(vector), settings.embedding_model,
+                    row["id"], _as_pgvector(vector, settings.embedding_dimension), settings.embedding_model,
                 )
     return {"status": "ok", "generated": len(rows), "session_id": sid}

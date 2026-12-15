@@ -27,6 +27,28 @@ python -m app.migrate --apply
 The migrator applies and records the versions in one transaction. After a failure, fix the cause
 before retrying. Reverting a successfully applied data migration requires the reviewed restore plan.
 
+## Optional BGE trial
+
+The default MPNet index and Compose bootstrap use 768 dimensions. To test BGE-M3,
+select an empty, separate PostgreSQL database with pgvector available. Set
+`EMBEDDING_MODEL=BAAI/bge-m3` for both the migration command above and the API.
+Run the migrator directly on the empty database. Skip the default Compose bootstrap
+for this database. It already creates a 768-dimensional index.
+
+The migrator creates a 1,024-dimensional vector column and cosine HNSW index.
+Startup rejects a width mismatch. Re-upload the PDFs to regenerate chunks and
+embeddings. Keep the previous index intact. To roll back, restore the original
+connection and encoder settings together and restart the API.
+
+Set `RERANKER_MODEL=BAAI/bge-reranker-v2-m3` independently to rank parent
+passages with BGE. FlashRank still scores evidence for refusal checks and takes
+over ordering if the BGE scorer fails. Look for `ranking_backend` in retrieval
+logs to verify the active scorer. Restart after correcting a BGE load error.
+The default `auto` device uses the CPU when available CUDA memory is low.
+Pin `EMBEDDING_DEVICE` and `RERANKER_DEVICE` independently to `cpu` or `cuda`
+when benchmarking. These experiments require separate quality and memory checks
+on the target hardware.
+
 ## Provision and verify the runtime login
 
 For production, use an operator authorized to manage roles and grant privileges on the migrated

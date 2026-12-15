@@ -145,3 +145,23 @@ async def test_heading_is_indexed_while_retrieval_returns_raw_content(applicatio
     )
     rows = await _sparse_search("quartz schedules", "headings", 5, user_id="owner")
     assert [(row["chunk_id"], row["content"]) for row in rows] == [(chunk, "Raw body information.")]
+
+
+async def test_bge_schema_isolated_and_incompatible_reuse_fails(application_database, monkeypatch):
+    from app.config import Settings
+
+    connection = application_database
+    bge = Settings(embedding_model="BAAI/bge-m3")
+    monkeypatch.setattr(db, "get_settings", lambda: bge)
+    with pytest.raises(RuntimeError, match="dimension"):
+        await db.ensure_schema()
+    assert await connection.fetchval("SELECT atttypmod FROM pg_attribute WHERE attrelid='embeddings'::regclass AND attname='embedding'") == 768
+    schema = "forge_hub_test_" + uuid.uuid4().hex
+    await connection.execute(f'CREATE SCHEMA "{schema}"')
+    await connection.execute(f'SET LOCAL search_path TO "{schema}",public')
+    await db.ensure_schema()
+    await db.check_schema()
+    assert await connection.fetchval("SELECT atttypmod FROM pg_attribute WHERE attrelid='embeddings'::regclass AND attname='embedding'") == 1024
+    monkeypatch.setattr(db, "get_settings", lambda: Settings())
+    with pytest.raises(RuntimeError, match="dimension"):
+        await db.check_schema()

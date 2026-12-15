@@ -232,14 +232,33 @@ async def transaction():
                 yield connection
 
 
+async def _check_vector_dimension():
+    actual = await fetchval(
+        "SELECT atttypmod FROM pg_attribute WHERE attrelid='embeddings'::regclass "
+        "AND attname='embedding' AND NOT attisdropped"
+    )
+    expected = get_settings().embedding_dimension
+    if actual != expected:
+        raise RuntimeError(
+            f"Index dimension {actual} differs from encoder dimension {expected}. "
+            "Use a fresh database and re-ingest the PDFs before switching."
+        )
+
+
 async def ensure_schema():
     """Run at startup, never from request handlers."""
     if await get_pool() is None:
         return
     migration_dir = Path(__file__).resolve().parents[3] / "scripts" / "migrations"
+    # Select the storage format only on a fresh install. Never resize existing vectors.
+    schema = SCHEMA_SQL
+    if get_settings().embedding_dimension == 1024:
+        schema = schema.replace("vector(768)", "vector(1024)").replace(
+            "DEFAULT 'all-mpnet-base-v2'", "DEFAULT 'BAAI/bge-m3'"
+        )
     steps = [
         ("001_legacy_columns", (migration_dir / "001_legacy_columns.sql").read_text(encoding="utf-8")),
-        ("002_private_storage", SCHEMA_SQL),
+        ("002_private_storage", schema),
         ("003_hash_attribution", (migration_dir / "003_hash_attribution.sql").read_text(encoding="utf-8")),
         ("004_auth_rate_limits", (migration_dir / "004_auth_rate_limits.sql").read_text(encoding="utf-8")),
         ("005_chunk_headings", (migration_dir / "005_chunk_headings.sql").read_text(encoding="utf-8")),
@@ -254,6 +273,7 @@ async def ensure_schema():
             if not await connection.fetchval("SELECT 1 FROM schema_migrations WHERE version=$1", version):
                 await connection.execute(ddl)
                 await connection.execute("INSERT INTO schema_migrations(version) VALUES($1)", version)
+        await _check_vector_dimension()
 
 
 def _parse_vector(value):
@@ -265,7 +285,7 @@ def _parse_vector(value):
         clean = value.strip("[]() ")
         if clean:
             return np.array([float(x) for x in clean.split(",")], dtype=np.float32)
-    return np.zeros(768, dtype=np.float32)
+    raise ValueError("Empty or invalid vector")
 
 
 def _now():
@@ -332,8 +352,8 @@ def _memory_insert(query, args):
         if record["chunk_id"] not in _memory_store.chunks:
             raise asyncpg.ForeignKeyViolationError("Unknown embedding chunk")
         record["embedding"] = _parse_vector(record["embedding"])
-        if record["embedding"].shape != (768,):
-            raise ValueError("Expected a 768-dimensional embedding")
+        if record["embedding"].shape != (get_settings().embedding_dimension,):
+            raise ValueError("Embedding dimension differs from configured model")
         key, target = record["chunk_id"], _memory_store.embeddings
         conflict = target.get(key)
     elif table == "chat_history":
@@ -621,6 +641,7 @@ async def check_schema():
                 "005_chunk_headings"}
     if not expected.issubset({row["version"] for row in rows}):
         raise RuntimeError("Database migrations must be applied before serving requests")
+    await _check_vector_dimension()
 
 
 async def create_session_record(session_id, user_id):

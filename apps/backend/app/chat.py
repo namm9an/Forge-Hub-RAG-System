@@ -383,6 +383,8 @@ async def _rank_parent_candidates(reranker, settings, *, query, candidates, top_
 
 async def _focus_candidates(query, candidates, settings, reranker, threshold, *, question=None):
     """Use independently supported sentence windows or the original supported chunk."""
+    # Window admission still uses FlashRank's score scale.
+    reranker = getattr(reranker, "gate_reranker", reranker)
     parents = [dict(c) if isinstance(c, dict) else c.model_dump() for c in candidates]
     sentences = [split_into_sentences(c["content"]) for c in parents]
     windows = []
@@ -432,7 +434,7 @@ async def _prepare_evidence(req: ChatRequest, settings: Settings, principal: Pri
         search_query, req.session_id, req.top_k or settings.top_k_results, settings, user_id=principal.user_id,
     )
     retrieved_at = perf_counter()
-    reranker = get_reranker(settings.reranker_model, settings.reranker_max_length)
+    reranker = get_reranker(settings.reranker_model, settings.reranker_max_length, settings.reranker_device)
     candidates = await _rank_parent_candidates(
         reranker, settings, query=search_query, candidates=candidates,
         top_k=req.top_k or settings.top_k_results, session_id=req.session_id, user_id=principal.user_id,
@@ -452,6 +454,7 @@ async def _prepare_evidence(req: ChatRequest, settings: Settings, principal: Pri
     )
     logger.info("{}", json.dumps({
         "event": "rag_retrieval",
+        "ranking_backend": getattr(reranker, "backend", "unknown"),
         "query_sha256": sha256(req.query.encode()).hexdigest(),
         "ranked_chunks": scored,
         "retrieval_ms": round((retrieved_at - retrieval_started) * 1000, 2),

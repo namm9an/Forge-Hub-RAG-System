@@ -48,6 +48,36 @@ def test_oversized_word_is_split_without_losing_text():
     assert all(tokens <= 64 for _, tokens in chunks)
 
 
+@pytest.mark.parametrize("boundary", [". ", "\n\n"])
+def test_overlap_must_advance_past_previous_boundary(boundary):
+    from app.documents import recursive_token_chunk
+
+    prefix = "A short sentence with several words" + boundary
+    text = prefix + " ".join(f"item{i}" for i in range(120))
+    chunks = recursive_token_chunk(text, max_tokens=96, overlap_tokens=50, tokenizer=CharacterTokenizer())
+
+    end = 0
+    for content, tokens in chunks:
+        start = text.index(content)
+        assert start <= end
+        assert text[end:start + len(content)].strip(), "chunk contains only the preceding overlap"
+        end = start + len(content)
+        assert tokens <= 96
+    assert end == len(text)
+    assert any(text.index(right) < text.index(left) + len(left)
+               for (left, _), (right, _) in zip(chunks, chunks[1:]))
+
+
+def test_overlap_after_sentence_before_unbroken_word():
+    from app.documents import recursive_token_chunk
+
+    text = "Short sentence. " + "x" * 170
+    chunks = recursive_token_chunk(text, max_tokens=64, overlap_tokens=24, tokenizer=CharacterTokenizer())
+    assert 3 <= len(chunks) <= 5
+    assert all("x" in content for content, _ in chunks[1:])
+    assert all(tokens <= 64 for _, tokens in chunks)
+
+
 def test_overlap_cannot_exceed_the_model_budget():
     from app.documents import recursive_token_chunk
 

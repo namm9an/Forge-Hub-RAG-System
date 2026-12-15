@@ -5,6 +5,11 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from pathlib import Path
 
 
+BGE_ENCODER = "BAAI/bge-m3"
+BGE_REVISION = "5617a9f61b028005a4858fdac845db406aefb181"
+BGE_RERANKER = "BAAI/bge-reranker-v2-m3"
+
+
 class Settings(BaseSettings):
     """
     Forge Hub RAG System — Application Configuration
@@ -47,7 +52,7 @@ class Settings(BaseSettings):
     embedding_model: str = Field(default="sentence-transformers/all-mpnet-base-v2", description="Embedding model name")
     embedding_device: Literal["auto", "cpu", "cuda"] = "auto"
     embedding_cpu_threads: int = Field(default=1, ge=1, description="PyTorch threads per embedding operation")
-    embedding_dimension: Literal[768] = Field(default=768, description="Matches the versioned vector schema")
+    embedding_dimension: Literal[768, 1024] = Field(default=768, description="Matches the versioned vector schema")
     top_k_results: int = Field(default=5, description="Default number of top candidates retrieved")
     similarity_threshold: float = Field(default=0.35, description="Confidence threshold for evidence gating")
     rrf_k: int = Field(default=60, description="RRF smoothing constant")
@@ -58,7 +63,8 @@ class Settings(BaseSettings):
     chunk_size_tokens: int = Field(default=350, ge=8, le=350, description="Total model tokens including special tokens")
     chunk_overlap_tokens: int = Field(default=50, ge=0, description="Chunk overlap in tokens")
     pdf_x_tolerance: float = Field(default=1.5, gt=0, le=10, description="PDF prose glyph spacing in points")
-    reranker_model: str = Field(default="ms-marco-TinyBERT-L-2-v2", description="FlashRank cross-encoder model name")
+    reranker_model: str = Field(default="ms-marco-TinyBERT-L-2-v2", description="FlashRank name or BAAI/bge-reranker-v2-m3")
+    reranker_device: Literal["auto", "cpu", "cuda"] = "auto"
     reranker_max_length: int = Field(default=512, ge=64, le=512)
     reranker_candidate_pool: int = Field(default=20, ge=5, le=150)
     max_files_per_session: int = Field(default=3, ge=1, le=100, description="Cumulative maximum files per session")
@@ -81,6 +87,10 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_limits(self):
+        dimension = 1024 if self.embedding_model == BGE_ENCODER else 768
+        if "embedding_dimension" in self.model_fields_set and self.embedding_dimension != dimension:
+            raise ValueError(f"Embedding dimension must be {dimension} for the configured model")
+        self.embedding_dimension = dimension
         if self.chunk_overlap_tokens >= self.chunk_size_tokens - 2:
             raise ValueError("Chunk overlap must leave space for new content and model special tokens")
         if self.environment == "production" and self.storage_mode != "postgres":
