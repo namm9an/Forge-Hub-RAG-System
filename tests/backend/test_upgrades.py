@@ -204,7 +204,7 @@ async def test_db_memory_store_session_cascading_deletion():
         doc_id, 0, "Test chunk content", "hash123", 1, 4
     )
 
-    emb = np.zeros(768, dtype=np.float32)
+    emb = np.zeros(1024, dtype=np.float32)
     await execute("INSERT INTO EMBEDDINGS (chunk_id, embedding, model_version) VALUES ($1, $2, $3)", chunk_id, emb, "test")
 
     await execute(
@@ -244,7 +244,7 @@ async def test_chat_stream_sse_and_chunked_formats():
         "INSERT INTO CHUNKS (document_id, chunk_index, content, content_hash, page_number, token_count) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
         doc_id, 0, "Streaming responses support SSE protocol and raw text chunks.", "hash_stream", 1, 10
     )
-    emb = np.ones(768, dtype=np.float32) / np.sqrt(768)
+    emb = np.ones(1024, dtype=np.float32) / np.sqrt(1024)
     await execute("INSERT INTO EMBEDDINGS (chunk_id, embedding, model_version) VALUES ($1, $2, $3)", chunk_id, emb, "test")
 
     transport = ASGITransport(app=app)

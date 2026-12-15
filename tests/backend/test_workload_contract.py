@@ -242,6 +242,12 @@ def test_settings_ignore_application_secrets_and_label_nondefault_capacity(monke
     assert settings.database_url == "postgresql://localhost/forge_hub_test"
     assert settings.openrouter_api_key is settings.gemini_api_key is None
     assert settings.max_inflight_requests == 64 and settings.embedding_workers == 2
+    assert settings.embedding_model == "BAAI/bge-m3"
+    assert settings.reranker_model == "BAAI/bge-reranker-v2-m3"
+    baseline = build_settings(settings.database_url, "synthetic-public-key", 8, baseline=True)
+    assert baseline.embedding_model == "sentence-transformers/all-mpnet-base-v2"
+    assert baseline.embedding_dimension == 768
+    assert baseline.reranker_model == "ms-marco-TinyBERT-L-2-v2"
     assert settings.requests_per_minute == 120
     with pytest.raises(ValueError):
         build_settings("postgresql://localhost/forge_hub_test", "synthetic-public-key", 50)

@@ -63,8 +63,8 @@ CREATE INDEX IF NOT EXISTS idx_chunks_content_hash ON chunks(content_hash);
 CREATE TABLE IF NOT EXISTS embeddings (
     id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
     chunk_id UUID NOT NULL REFERENCES chunks(id) ON DELETE CASCADE,
-    embedding vector(768) NOT NULL,
-    model_version TEXT DEFAULT 'all-mpnet-base-v2',
+    embedding vector(1024) NOT NULL,
+    model_version TEXT DEFAULT 'BAAI/bge-m3',
     created_at TIMESTAMPTZ DEFAULT NOW(),
     UNIQUE(chunk_id)
 );
@@ -252,9 +252,9 @@ async def ensure_schema():
     migration_dir = Path(__file__).resolve().parents[3] / "scripts" / "migrations"
     # Select the storage format only on a fresh install. Never resize existing vectors.
     schema = SCHEMA_SQL
-    if get_settings().embedding_dimension == 1024:
-        schema = schema.replace("vector(768)", "vector(1024)").replace(
-            "DEFAULT 'all-mpnet-base-v2'", "DEFAULT 'BAAI/bge-m3'"
+    if get_settings().embedding_dimension == 768:
+        schema = schema.replace("vector(1024)", "vector(768)").replace(
+            "DEFAULT 'BAAI/bge-m3'", "DEFAULT 'all-mpnet-base-v2'"
         )
     steps = [
         ("001_legacy_columns", (migration_dir / "001_legacy_columns.sql").read_text(encoding="utf-8")),

@@ -122,7 +122,7 @@ async def test_killed_upload_never_exposes_partial_document(monkeypatch):
                 write.close()
                 assert await asyncio.to_thread(read.poll, 30), "Upload did not reach the uncommitted embedding write"
                 assert read.recv() is True
-                vector = "[1," + ",".join(["0"] * 767) + "]"
+                vector = "[1," + ",".join(["0"] * 1023) + "]"
                 dense = await _dense_search(vector, SESSION, 5, user_id=OWNER)
                 sparse = await _sparse_search(QUERY, SESSION, 5, user_id=OWNER)
                 assert [row["filename"] for row in dense] == ["committed.pdf"]

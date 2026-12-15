@@ -1,6 +1,6 @@
 # Forge Hub RAG System
 
-Forge Hub answers questions over PDFs with page-level citations. It combines pgvector and PostgreSQL full-text search, reranks candidates with FlashRank by default, and streams answers or refuses when the evidence is insufficient.
+Forge Hub answers questions over PDFs with page-level citations. It combines BGE-M3 embeddings in pgvector with PostgreSQL full-text search, reranks candidates with BGE reranker v2-m3, and streams answers or refuses when the evidence is insufficient.
 
 [![Python](https://img.shields.io/badge/Python-3.12%2B-blue.svg)](https://python.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.111%2B-009688.svg)](https://fastapi.tiangolo.com)
@@ -13,6 +13,8 @@ Forge Hub answers questions over PDFs with page-level citations. It combines pgv
 
 ## Results
 
+The following table reports the original MPNet and FlashRank baseline. The new BGE defaults were evaluated separately below.
+
 | Evaluation | Measured result |
 | :--- | :--- |
 | Technical PDF retrieval, 150 labeled questions | **72.5% Recall@5** · **0.663 MRR** |
@@ -20,6 +22,8 @@ Forge Hub answers questions over PDFs with page-level citations. It combines pgv
 | Live refusal checks, 25 unanswerable questions | **25 of 25** clean refusals |
 
 Across five retrieval configurations, **BGE-M3 with hybrid search and BGE reranking** achieved **88.85% evidence Recall@5** on 130 CPython questions and **81.82%** on 33 questions from RFC 9111 and NIST SP 330. These experiments score supporting spans separately from the chunk-level results above. See the [five-way comparison](results/RAG_RESULTS.md#encoder-and-reranker-comparison).
+
+A [local BGE check](results/RAG_RESULTS.md#bge-evidence-checks) recovered the required fact on 11 of 12 answerable questions and refused all six unsupported questions in a fresh synthetic set.
 
 The backend includes tenant-scoped document search, page-level citations in JSON and streaming responses, and a bounded request queue. See the [evaluation methods and public benchmark results](results/RAG_RESULTS.md).
 
@@ -37,7 +41,7 @@ flowchart TD
     subgraph Ingestion ["1. Document Ingestion & Storage"]
         PDF["Technical Document (PDF)"] --> Parser["Layout & Text Extractor (pdfplumber / pypdf)"]
         Parser --> Chunker["Token-Aware Recursive Chunker\n(Max 350 tokens, 50 overlap, sentence boundaries)"]
-        Chunker --> Embedder["all-mpnet-base-v2 (768-dim normalized)"]
+        Chunker --> Embedder["BGE-M3 (1,024-dim normalized)"]
         Chunker --> DB_Text[("PostgreSQL 16\nGIN Index on content_tsv")]
         Embedder --> DB_Vector[("PostgreSQL 16 + pgvector\nHNSW Index (m=16, ef_c=64)")]
     end
@@ -52,8 +56,8 @@ flowchart TD
     subgraph Stage2 ["3. Stage-2 Neural Reranking & Evidence Gating"]
         RRF --> Candidates["Up to 20 candidates: top 10 fused + top 10 dense, deduplicated"]
         Dense --> Candidates
-        Candidates --> Rerank["FlashRank Cross-Encoder\nQuery-Chunk Token Cross-Attention"]
-        Rerank --> Gate{"Evidence Confidence Gate\n(Dense + Sparse + Cross-Encoder Scores)"}
+        Candidates --> Rerank["BGE reranker v2-m3\nQuery-Chunk Token Cross-Attention"]
+        Rerank --> Gate{"Evidence Confidence Gate\n(Dense + Sparse + FlashRank Scores)"}
         Gate -->|Unanswerable / Out-of-Domain| Refusal["Calibrated Refusal:\n'Context insufficient to answer'"]
         Gate -->|Confidence Met| Pruner["Bounded Context Packing\nPreserve whole admitted evidence"]
     end
@@ -79,19 +83,19 @@ flowchart TD
   $$\text{RRF}(d) = \sum_{m \in M} \frac{w_m}{60 + \text{rank}_m(d)}$$
 * **Trade-Off:** Dense cosine distances are bounded $[0, 1]$, whereas lexical BM25/`ts_rank_cd` scores are unbounded and sensitive to document length and term frequency. Directly combining them via weighted summation requires domain-specific score calibration that breaks when query distribution shifts. RRF relies exclusively on positional rank, guaranteeing robust, distribution-invariant fusion without manual calibration.
 
-### 3. Strict 350-Token Chunk Boundary vs. 512-Token Default
+### 3. 350-token chunks
 * **Decision:** Enforce a strict ceiling of 350 tokens (with 50-token sliding overlap) during document segmentation.
-* **Trade-Off:** While modern embedding models accept 512-token sequence lengths, `sentence-transformers/all-mpnet-base-v2` has an effective position embedding capacity of 384 tokens. Standard 512-token chunking results in silent truncation of the tail 128 tokens during embedding generation. Chunks count actual model tokens including special tokens, preserve source spans and split oversized units when necessary.
+* **Trade-Off:** Forge Hub caps encoder inputs at 384 tokens for both BGE-M3 and MPNet. The chunk limit keeps each passage within this budget. Chunks count actual model tokens including special tokens, preserve source spans and split oversized units when necessary.
 
-### 4. Stage-2 Quantized Cross-Encoder Reranking
-* **Decision:** Implement a two-stage retrieval pattern pairing Stage-1 hybrid search (top-20 candidates) with Stage-2 FlashRank quantized ONNX cross-encoder reranking before prompt synthesis.
+### 4. Stage-2 Cross-Encoder Reranking
+* **Decision:** BGE reranker v2-m3 orders up to 20 hybrid candidates. FlashRank supplies the evidence scores used for refusal decisions and takes over ordering if BGE scoring fails.
 * **Trade-Off:** Bi-encoders embed queries and documents independently into vector space, missing fine-grained token-level cross-interactions. Full cross-encoders provide high precision but are computationally prohibitive to run across an entire database. A two-stage pipeline restricts cross-attention evaluation to the top-20 retrieved candidates, with the quality and latency trade-off measured by the diagnostic harness.
 
 ---
 
-### Optional BGE models
+### Upgrading an existing index
 
-The encoder and reranker are independently configurable. BGE-M3 requires a fresh 1,024-dimensional index. The BGE reranker orders parent passages while FlashRank supplies evidence scores and fallback ranking. See [database setup and model selection](scripts/DB_SETUP.md#optional-bge-trial).
+BGE-M3 requires a fresh 1,024-dimensional index. If you have a 768-dimensional MPNet database, keep the previous model settings until you can re-ingest the PDFs into a separate database. See [database setup and model selection](scripts/DB_SETUP.md#model-selection-and-upgrades).
 
 ## Directory Structure
 

@@ -33,7 +33,7 @@ def edge_client(authenticated_database, monkeypatch):
         try:
             _local_model = embeddings.get_model(settings)
         except (OSError, LocalEntryNotFoundError) as error:
-            pytest.skip(f"Cached MPNet encoder required ({type(error).__name__})")
+            pytest.skip(f"Cached BGE-M3 encoder required ({type(error).__name__})")
     monkeypatch.setattr(embeddings, "_model", _local_model)
     credentials, _ = authenticated_database
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test"), credentials
@@ -123,17 +123,16 @@ async def test_same_topic_keeps_tenants_separate(edge_client):
 
 @pytest.fixture
 def neural_settings(monkeypatch, edge_client):
-    """Use actual cached model weights for the two relevance assertions."""
+    """Use real cached model weights for ranking assertions."""
     settings = app.dependency_overrides[get_settings]()
-    installed = gating.CrossEncoderReranker(settings.reranker_model, settings.reranker_max_length)
+    installed = gating.get_reranker(settings.reranker_model, settings.reranker_max_length)
     monkeypatch.setattr(gating.CrossEncoderReranker, "_get_ranker", _original_get_ranker)
-    monkeypatch.setattr(gating, "_global_reranker", installed)
-    if installed._get_ranker() is None:
+    if installed.gate_reranker._get_ranker() is None:
         pytest.skip("Cached FlashRank required")
     return settings
 
 
-async def ranked_five(query, session, settings, headers):
+async def ranked_five(query, session, settings, headers, *, expected_page=None):
     principal = verify_token(headers["Authorization"].removeprefix("Bearer "), settings)
     candidates = await _perform_hybrid_retrieval(
         query, session, 5, settings, user_id=principal.user_id,
@@ -143,9 +142,37 @@ async def ranked_five(query, session, settings, headers):
         ranker, settings, query=query, candidates=candidates, top_k=5,
         session_id=session, user_id=principal.user_id,
     )
-    assert ranker.backend == "flashrank"
+    if expected_page is not None:
+        assert expected_page in {row.page_number for row in candidates}, ("retrieval", query)
+        assert expected_page in {row.page_number for row in results}, ("ranking", query)
+    assert ranker.backend == "bge"
     assert len(results) == 5
     return results
+
+
+async def test_literal_and_paraphrased_questions_find_the_same_source(edge_client, neural_settings):
+    client, credentials = edge_client
+    pages = [
+        "The Juniper depot replaces a lost badge for 18 credits.",
+        "The Fjord shuttle departs from platform 12 every weekday.",
+        "The Quartz archive retains canceled orders for 63 days.",
+        "The Larch museum admits children under age nine for free.",
+        "The Helix clinic accepts appointment changes until noon on Thursday.",
+        "The Willow warehouse dispatches fragile cargo by rail.",
+        "The Juniper depot sells bus passes at the front desk.",
+        "The Fjord office replaces damaged tickets at no charge.",
+    ]
+    cases = [
+        (1, "What is the Juniper lost badge replacement fee?", "How much does Juniper charge if I misplace my access card?"),
+        (2, "Which platform does the Fjord shuttle depart from?", "Where do I board the Fjord bus on a Monday?"),
+        (6, "How does Willow dispatch fragile cargo?", "What transport does Willow use to ship breakable goods?"),
+    ]
+    headers = credentials("alice")
+    async with client:
+        await upload(client, headers, "paraphrases", pages)
+        for page, literal, alternative in cases:
+            for query in (literal, alternative):
+                await ranked_five(query, "paraphrases", neural_settings, headers, expected_page=page)
 
 
 async def test_near_duplicates_do_not_take_all_five(edge_client, neural_settings):
@@ -219,8 +246,9 @@ async def test_pgvector_dedup_uses_only_owned_candidates_in_the_same_session(edg
     a, b, c = await chunk_ids(owned)
     d, = await chunk_ids(other_session)
     e, = await chunk_ids(foreign_owner)
+    settings = app.dependency_overrides[get_settings]()
     for chunk_id, overlap, axis in ((a, 1.0, 1), (b, 0.98, 1), (c, 0.96, 2), (d, 1.0, 1), (e, 1.0, 1)):
-        components = [0.0] * 768
+        components = [0.0] * settings.embedding_dimension
         components[0] = overlap
         components[axis] = sqrt(1 - overlap ** 2)
         await connection.execute(
@@ -228,7 +256,6 @@ async def test_pgvector_dedup_uses_only_owned_candidates_in_the_same_session(edg
             chunk_id, "[" + ",".join(str(value) for value in components) + "]",
         )
 
-    settings = app.dependency_overrides[get_settings]()
     principal = verify_token(alice["Authorization"].removeprefix("Bearer "), settings)
     pairs = await _semantic_duplicate_pairs([str(chunk) for chunk in (a, b, c, d, e)], "ledger", principal.user_id)
     assert pairs == {frozenset((str(a), str(b)))}

@@ -1,8 +1,8 @@
 # Forge Hub RAG results
 
-By default, Forge Hub indexes PDFs with MPNet embeddings and PostgreSQL full-text search. Weighted reciprocal rank fusion combines dense and lexical ranks. FlashRank reranks the deduplicated union of the top 10 fused and top 10 dense candidates. The evidence gate selects passages for cited generation or returns a refusal.
+The historical baseline indexes PDFs with MPNet embeddings and PostgreSQL full-text search. Weighted reciprocal rank fusion combines dense and lexical ranks. FlashRank reranks the deduplicated union of the top 10 fused and top 10 dense candidates. The evidence gate selects passages for cited generation or returns a refusal.
 
-## Technical PDF retrieval
+## Technical PDF retrieval (MPNet and FlashRank)
 
 | Dataset | Answerable questions | Recall@5 | MRR |
 | :--- | ---: | ---: | ---: |
@@ -27,11 +27,29 @@ Hybrid pools combine the ten highest weighted RRF results with the ten highest d
 
 For question $q$, let $G_q$ be its required evidence spans and $C_q$ the spans covered by the first five ranked passages. Evidence Recall@5 averages $|G_q \cap C_q| / |G_q|$ across questions. Overlapping chunks containing the same span count once. MRR uses the full ranked shortlist before application-level duplicate suppression. These are offline retrieval measurements. The earlier technical results use chunk labels and a different cohort.
 
-The hybrid BGE pair found evidence in the first five for **27/33** questions, compared with **23/33** for the default. It gained seven and lost three. The improvement came from RFC 9111 (9 to 14 hits out of 18), while NIST moved from 14 to 13 out of 15. The exploratory paired difference in evidence Recall@5 was +12.12 percentage points (95% bootstrap interval −6.06 to +30.30, 10,000 resamples, seed 6585). On CPython the difference was +5.38 points (95% interval +0.77 to +10.77).
+The hybrid BGE pair found evidence in the first five for **27/33** questions, compared with **23/33** for the MPNet and FlashRank baseline. It gained seven and lost three. The improvement came from RFC 9111 (9 to 14 hits out of 18), while NIST moved from 14 to 13 out of 15. The exploratory paired difference in evidence Recall@5 was +12.12 percentage points (95% bootstrap interval −6.06 to +30.30, 10,000 resamples, seed 6585). On CPython the difference was +5.38 points (95% interval +0.77 to +10.77).
 
-The reranker-only comparison raised first-place hits from 10 to 17 on the 33 questions but reduced top-five hits by one. We kept the default MPNet and FlashRank pipeline and made [both BGE models optional](../scripts/DB_SETUP.md#optional-bge-trial).
+The reranker-only comparison raised first-place hits from 10 to 17 on the 33 questions but reduced top-five hits by one. Forge Hub now defaults to [both BGE models](../scripts/DB_SETUP.md#model-selection-and-upgrades) with hybrid retrieval. FlashRank still scores evidence for refusals and provides fallback ranking. The comparison measures retrieval only. The earlier refusal and generation results apply to the baseline.
 
-## Public benchmarks
+## BGE evidence checks
+
+With BGE-M3 and BGE reranker v2-m3, the local API indexed synthetic PDFs in
+PostgreSQL and returned extracts or refused. All 48 requests used the BGE
+reranker. FlashRank supplied the evidence scores. These checks measure
+retrieval and refusal behavior without a generation provider.
+
+| Synthetic cases | Evidence recovered | Unsupported questions refused |
+|---|---:|---:|
+| Threshold development, 20 answerable and 10 unsupported | 23 of 26 labeled facts | 10 of 10 |
+| Fresh check, six questions with two wordings each and six unsupported | 11 of 12 questions with the required source and fact | 6 of 6 |
+
+On the development cases, increasing the dense threshold from 0.35 to 0.55
+raised average context precision from 43.08% to 85% and refusals from nine
+to ten. It also cost one recovered fact. The fresh check used 0.55 without
+retuning. One paraphrase about free admission produced a false refusal.
+These small samples do not establish a general refusal rate.
+
+## Public benchmarks (MPNet and FlashRank)
 
 | Benchmark and evaluated scope | Top-five evidence-page hit rate | Evidence-page Recall@5 | Page MRR@5 |
 | :--- | ---: | ---: | ---: |
@@ -41,7 +59,7 @@ The reranker-only comparison raised first-place hits from 10 to 17 on the 33 que
 - **FinanceBench** used revision `cc39aeb4afdf33909ee1412188bf89035950c2eb`. Live generation produced 16 correct, fully supported answers out of 81 evaluated questions. [FinanceBench dataset](https://huggingface.co/datasets/PatronusAI/financebench)
 - **MMLongBench-Doc** used revision `d73f0dc0be7e0a2ff6a403d5fe65fcd96461f384`. Live generation produced four correct, fully supported answers out of 16 answerable questions and correctly refused all three unanswerable questions. Retrieval metrics use the 16 answerable questions. [MMLongBench-Doc dataset and repository](https://github.com/mayubo2333/MMLongBench-Doc)
 
-## Methodology
+## Baseline methodology
 
 - Index the source PDFs using the application parser, 350-token chunk limit, `all-mpnet-base-v2`, PostgreSQL 16, and pgvector. Use RRF with `k=60` and dense/sparse weights `0.6/0.4`, followed by FlashRank TinyBERT at 512 tokens.
 - Score technical questions against labeled chunks and public benchmarks against labeled PDF pages. Recall@5 averages the fraction of required chunks or pages found in the first five retrieved chunks. Hit rate counts questions with at least one matching page. MRR averages the inverse rank of the first relevant result, with misses scored as zero.

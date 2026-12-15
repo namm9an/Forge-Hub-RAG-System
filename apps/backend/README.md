@@ -54,7 +54,9 @@ See the [evaluation results](../../results/RAG_RESULTS.md) for the RAG benchmark
 
 ## Embedding hardware
 
-MPNet selects its embedding device automatically by default. Set `EMBEDDING_DEVICE=cpu` or
+BGE-M3 and BGE reranker v2-m3 select devices automatically. FlashRank handles
+refusal scoring and fallback ranking. See [model selection and upgrades](../../scripts/DB_SETUP.md#model-selection-and-upgrades)
+before using a 768-dimensional MPNet database. Set `EMBEDDING_DEVICE=cpu` or
 `EMBEDDING_DEVICE=cuda` to pin it. CUDA requires a CUDA-enabled PyTorch runtime. On a
 four-core local machine, `EMBEDDING_CPU_THREADS=4` with `EMBEDDING_WORKERS=1`
 lets one embedding job use four PyTorch threads at a time.

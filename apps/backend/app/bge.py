@@ -1,4 +1,4 @@
-"""Optional BGE parent ranking with separate FlashRank evidence scores."""
+"""BGE parent ranking with separate FlashRank evidence scores."""
 import math
 import threading
 

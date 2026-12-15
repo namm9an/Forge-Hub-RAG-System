@@ -143,7 +143,7 @@ async def test_chat_endpoint_refusal_gate_integration():
     )
 
     # Embedding with low alignment to out-of-domain query
-    emb = np.zeros(768, dtype=np.float32)
+    emb = np.zeros(1024, dtype=np.float32)
     emb[10] = 1.0
     await execute("INSERT INTO EMBEDDINGS (chunk_id, embedding, model_version) VALUES ($1, $2, $3)", chunk_id, emb, "test")
 
@@ -197,7 +197,7 @@ async def test_chat_stream_delivers_tokens():
         14,
     )
 
-    emb = np.ones(768, dtype=np.float32) / np.sqrt(768)
+    emb = np.ones(1024, dtype=np.float32) / np.sqrt(1024)
     await execute("INSERT INTO EMBEDDINGS (chunk_id, embedding, model_version) VALUES ($1, $2, $3)", chunk_id, emb, "test")
 
     transport = ASGITransport(app=app)

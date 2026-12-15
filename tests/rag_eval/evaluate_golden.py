@@ -93,7 +93,7 @@ async def run(dsn, output):
     recall = sum(record["facts_found_at_5"] for record in positive) / facts_expected
     refusals = sum(record.get("refusal") is True for record in records) / 10
     report = {
-        "scope": "Real loopback HTTP, PostgreSQL, MPNet and FlashRank. Synthetic manual fact/page labels. Local extraction only.",
+        "scope": "Real loopback HTTP, PostgreSQL, BGE-M3 and BGE reranker v2-m3. Synthetic manual fact/page labels. Local extraction only.",
         "metrics": {
             "context_precision": precision, "fact_recall_at_5": recall, "negative_refusal": refusals,
             "extractive_answer_fact_coverage": sum(record["answer_facts_found"] for record in positive) / facts_expected,
@@ -105,7 +105,7 @@ async def run(dsn, output):
             "negative_refusal": "PASS" if refusals == 1.0 else "FAIL",
             "http_and_model_path": "PASS" if (
                 all(record["status_code"] == 200 and record.get("generation_backend") in {"refusal", "extractive_fallback"}
-                    for record in records) and observed.get("flashrank") and set(observed) == {"flashrank"}
+                    for record in records) and set(observed) == {"bge"}
             ) else "FAIL",
             "provider_faithfulness": "NOT MEASURED", "provider_answer_relevance": "NOT MEASURED",
         },

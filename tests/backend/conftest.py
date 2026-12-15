@@ -144,12 +144,15 @@ class ContractEncoder:
 
     tokenizer = Tokenizer()
 
+    def get_embedding_dimension(self):
+        return 1024
+
     def encode(self, texts, **kwargs):
         import numpy as np
 
         if isinstance(texts, str):
             texts = [texts]
-        vectors = np.zeros((len(texts), 768), dtype=np.float32)
+        vectors = np.zeros((len(texts), self.get_embedding_dimension()), dtype=np.float32)
         vectors[:, 0] = 1.0
         return vectors
 

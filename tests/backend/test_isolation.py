@@ -94,7 +94,7 @@ def test_contract_encoder_is_deterministic_without_loading_a_model(monkeypatch):
     model = embeddings.get_model(get_settings())
     first = model.encode(["synthetic contract input"], convert_to_numpy=True, normalize_embeddings=True)
     second = model.encode(["synthetic contract input"], convert_to_numpy=True, normalize_embeddings=True)
-    assert first.shape == (1, 768)
+    assert first.shape == (1, 1024)
     np.testing.assert_array_equal(first, second)
     np.testing.assert_allclose(np.linalg.norm(first, axis=1), 1.0)
 

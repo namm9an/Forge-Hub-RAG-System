@@ -27,7 +27,7 @@ class ChatRequest(BaseModel):
     query: str = Field(..., min_length=1, max_length=4000, pattern=r"\S", description="User question or search query")
     session_id: SessionId
     top_k: int = Field(default=5, ge=1, le=50, description="Number of candidate chunks to retrieve")
-    threshold: float = Field(default=0.35, ge=0.0, le=1.0, description="Minimum confidence threshold")
+    threshold: Optional[float] = Field(default=None, ge=0.0, le=1.0, description="Override the encoder-specific evidence threshold")
     stream_format: Optional[Literal["sse", "text"]] = None
 
 

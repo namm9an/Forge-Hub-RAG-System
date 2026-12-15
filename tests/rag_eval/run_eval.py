@@ -56,7 +56,7 @@ def load_golden(path=GOLDEN):
 
 def settings_for(dsn):
     ids = TestIdentities()
-    return build_settings(validate_target(dsn), ids.public_key, 8).model_copy(update={"max_history_turns": 0})
+    return build_settings(validate_target(dsn), ids.public_key, 8, baseline=True).model_copy(update={"max_history_turns": 0})
 
 
 def prepare(paths, settings, *, size=None, headings=False):

@@ -44,8 +44,8 @@ CREATE INDEX IF NOT EXISTS idx_chunks_content_hash ON chunks(content_hash);
 CREATE TABLE IF NOT EXISTS embeddings (
     id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
     chunk_id UUID NOT NULL REFERENCES chunks(id) ON DELETE CASCADE,
-    embedding vector(768) NOT NULL,
-    model_version TEXT DEFAULT 'all-mpnet-base-v2',
+    embedding vector(1024) NOT NULL,
+    model_version TEXT DEFAULT 'BAAI/bge-m3',
     created_at TIMESTAMPTZ DEFAULT NOW(),
     UNIQUE(chunk_id)
 );

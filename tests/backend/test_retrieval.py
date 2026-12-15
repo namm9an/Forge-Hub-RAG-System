@@ -100,7 +100,7 @@ async def test_chat_pool_preserves_dense_hits_without_duplicate_ids(monkeypatch)
 
     async def embed(_model, _query, *, cache_owner):
         assert cache_owner == "reader"
-        return [1.0] + [0.0] * 767
+        return [1.0] + [0.0] * 1023
 
     async def dense(_query, session, limit, *, user_id):
         assert (session, limit, user_id) == ("owned", 20, "reader")
@@ -167,12 +167,12 @@ async def test_hybrid_search_end_to_end_and_attribution():
         16,
     )
 
-    # Insert deterministic embeddings (768-dim)
-    emb1 = np.zeros(768, dtype=np.float32)
+    # Insert deterministic embeddings (1024-dim)
+    emb1 = np.zeros(1024, dtype=np.float32)
     emb1[0] = 1.0
     await execute("INSERT INTO EMBEDDINGS (chunk_id, embedding, model_version) VALUES ($1, $2, $3)", chunk1_id, emb1, "test-model")
 
-    emb2 = np.zeros(768, dtype=np.float32)
+    emb2 = np.zeros(1024, dtype=np.float32)
     emb2[1] = 1.0
     await execute("INSERT INTO EMBEDDINGS (chunk_id, embedding, model_version) VALUES ($1, $2, $3)", chunk2_id, emb2, "test-model")
 
@@ -226,7 +226,7 @@ async def test_session_isolation_in_retrieval():
         "INSERT INTO CHUNKS (document_id, chunk_index, content, content_hash, page_number, token_count) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
         doc_A, 0, "Confidential financial statement for Company A", "hA", 1, 10
     )
-    emb_A = np.ones(768, dtype=np.float32) / np.sqrt(768)
+    emb_A = np.ones(1024, dtype=np.float32) / np.sqrt(1024)
     await execute("INSERT INTO EMBEDDINGS (chunk_id, embedding, model_version) VALUES ($1, $2, $3)", chunk_A, emb_A, "test")
 
     # Session B
@@ -239,7 +239,7 @@ async def test_session_isolation_in_retrieval():
         "INSERT INTO CHUNKS (document_id, chunk_index, content, content_hash, page_number, token_count) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
         doc_B, 0, "Public documentation for Company B", "hB", 1, 10
     )
-    emb_B = np.ones(768, dtype=np.float32) / np.sqrt(768)
+    emb_B = np.ones(1024, dtype=np.float32) / np.sqrt(1024)
     await execute("INSERT INTO EMBEDDINGS (chunk_id, embedding, model_version) VALUES ($1, $2, $3)", chunk_B, emb_B, "test")
 
     transport = ASGITransport(app=app)

@@ -49,12 +49,12 @@ class Settings(BaseSettings):
     llm_model: str = Field(default="qwen/qwen3-coder:free", description="LLM model identifier")
 
     # RAG Engine Parameters
-    embedding_model: str = Field(default="sentence-transformers/all-mpnet-base-v2", description="Embedding model name")
+    embedding_model: str = Field(default=BGE_ENCODER, description="Embedding model name")
     embedding_device: Literal["auto", "cpu", "cuda"] = "auto"
     embedding_cpu_threads: int = Field(default=1, ge=1, description="PyTorch threads per embedding operation")
-    embedding_dimension: Literal[768, 1024] = Field(default=768, description="Matches the versioned vector schema")
+    embedding_dimension: Literal[768, 1024] = Field(default=1024, description="Matches the versioned vector schema")
     top_k_results: int = Field(default=5, description="Default number of top candidates retrieved")
-    similarity_threshold: float = Field(default=0.35, description="Confidence threshold for evidence gating")
+    similarity_threshold: float = Field(default=0.55, ge=0, le=1, description="Dense evidence threshold")
     rrf_k: int = Field(default=60, description="RRF smoothing constant")
     dense_weight: float = Field(default=0.6, description="RRF weight for dense vector search")
     sparse_weight: float = Field(default=0.4, description="RRF weight for sparse lexical search")
@@ -63,7 +63,7 @@ class Settings(BaseSettings):
     chunk_size_tokens: int = Field(default=350, ge=8, le=350, description="Total model tokens including special tokens")
     chunk_overlap_tokens: int = Field(default=50, ge=0, description="Chunk overlap in tokens")
     pdf_x_tolerance: float = Field(default=1.5, gt=0, le=10, description="PDF prose glyph spacing in points")
-    reranker_model: str = Field(default="ms-marco-TinyBERT-L-2-v2", description="FlashRank name or BAAI/bge-reranker-v2-m3")
+    reranker_model: str = Field(default=BGE_RERANKER, description="FlashRank name or BAAI/bge-reranker-v2-m3")
     reranker_device: Literal["auto", "cpu", "cuda"] = "auto"
     reranker_max_length: int = Field(default=512, ge=64, le=512)
     reranker_candidate_pool: int = Field(default=20, ge=5, le=150)
@@ -90,6 +90,8 @@ class Settings(BaseSettings):
         dimension = 1024 if self.embedding_model == BGE_ENCODER else 768
         if "embedding_dimension" in self.model_fields_set and self.embedding_dimension != dimension:
             raise ValueError(f"Embedding dimension must be {dimension} for the configured model")
+        if self.embedding_model != BGE_ENCODER and "similarity_threshold" not in self.model_fields_set:
+            self.similarity_threshold = 0.35
         self.embedding_dimension = dimension
         if self.chunk_overlap_tokens >= self.chunk_size_tokens - 2:
             raise ValueError("Chunk overlap must leave space for new content and model special tokens")

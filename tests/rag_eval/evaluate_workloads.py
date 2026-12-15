@@ -172,7 +172,7 @@ def assert_owned_sources(payload, document_ids):
         raise ValueError("Response includes a foreign or unidentified document")
 
 
-def build_settings(dsn, public_key, capacity, *, comparison_requests_per_minute=None):
+def build_settings(dsn, public_key, capacity, *, comparison_requests_per_minute=None, baseline=False):
     if capacity not in (8, 64):
         raise ValueError("Use default capacity 8 or explicit comparison capacity 64")
 
@@ -182,13 +182,16 @@ def build_settings(dsn, public_key, capacity, *, comparison_requests_per_minute=
     rate_budget = {}
     if comparison_requests_per_minute is not None:
         rate_budget["requests_per_minute"] = comparison_requests_per_minute
+    models = {}
+    if baseline:
+        models = dict(embedding_model="sentence-transformers/all-mpnet-base-v2", reranker_model="ms-marco-TinyBERT-L-2-v2")
     # Avoid .env, account credentials and unrelated application environment settings.
     with patch.object(Settings, "settings_customise_sources", classmethod(init_only)):
         return Settings(_env_file=None, database_url=validate_target(dsn), vector_db_url=None,
             storage_mode="postgres", environment="test", run_migrations=False,
             auth_public_key=public_key, auth_issuer="forge-workload-test", auth_audience="forge-workload-api",
             openrouter_api_key=None, gemini_api_key=None, embedding_api_url=None, embedding_api_key=None,
-            max_inflight_requests=capacity, embedding_workers=2, **rate_budget)
+            max_inflight_requests=capacity, embedding_workers=2, **models, **rate_budget)
 
 
 def loopback_network(stack, ports):

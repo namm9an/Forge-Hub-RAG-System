@@ -326,7 +326,7 @@ _reranker_init_lock = threading.Lock()
 
 
 def get_reranker(
-    model_name: str = "ms-marco-TinyBERT-L-2-v2", max_length: int = 512, device: str = "auto",
+    model_name: str = BGE_RERANKER, max_length: int = 512, device: str = "auto",
 ) -> Union[CrossEncoderReranker, BGEReranker]:
     global _global_reranker
     with _reranker_init_lock:

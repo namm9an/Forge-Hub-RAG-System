@@ -19,7 +19,7 @@ async def seed(connection):
         "INSERT INTO chunks(document_id, chunk_index, content, content_hash) "
         "VALUES($1, 0, 'PostgreSQL durability uses write ahead logging.', 'synthetic-hash') RETURNING id", doc
     )
-    vector = "[1," + ",".join(["0"] * 767) + "]"
+    vector = "[1," + ",".join(["0"] * 1023) + "]"
     await connection.execute("INSERT INTO embeddings(chunk_id, embedding) VALUES($1, $2::vector)", chunk, vector)
     await connection.execute(
         "INSERT INTO chat_history(session_id, user_message, assistant_message, processing_time_ms) "
@@ -33,7 +33,7 @@ async def test_actual_foreign_keys_reject_orphans(postgres_connection):
     cases = [
         ("INSERT INTO documents(session_id, filename, file_size) VALUES($1, 'orphan.pdf', 1)", "missing-session"),
         ("INSERT INTO chunks(document_id, chunk_index, content, content_hash) VALUES($1, 0, 'orphan', 'hash')", uuid.uuid4()),
-        ("INSERT INTO embeddings(chunk_id, embedding) VALUES($1, array_fill(0.1::real, ARRAY[768])::vector)", uuid.uuid4()),
+        ("INSERT INTO embeddings(chunk_id, embedding) VALUES($1, array_fill(0.1::real, ARRAY[1024])::vector)", uuid.uuid4()),
         ("INSERT INTO chat_history(session_id, user_message, assistant_message, processing_time_ms) VALUES($1, 'q', 'a', 1)", "missing-session"),
     ]
     for statement, missing_parent in cases:
@@ -92,7 +92,7 @@ async def test_hnsw_cosine_index_and_real_vector_ordering(postgres_connection):
         "INSERT INTO chunks(document_id, chunk_index, content, content_hash) "
         "VALUES($1, 1, 'Orthogonal synthetic vector.', 'second-hash') RETURNING id", doc
     )
-    orthogonal = "[0,1," + ",".join(["0"] * 766) + "]"
+    orthogonal = "[0,1," + ",".join(["0"] * 1022) + "]"
     await connection.execute("INSERT INTO embeddings(chunk_id, embedding) VALUES($1, $2::vector)", second_chunk, orthogonal)
     metadata = await connection.fetchrow(
         "SELECT am.amname, i.indisvalid, opc.opcname FROM pg_class idx "

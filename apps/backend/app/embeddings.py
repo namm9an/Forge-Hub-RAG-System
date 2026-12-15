@@ -112,7 +112,7 @@ async def get_model_async(settings) -> SentenceTransformer:
     return model if model is not None else await run_blocking(get_model, settings)
 
 
-def _as_pgvector(vec: List[float], dimension: int = 768) -> str:
+def _as_pgvector(vec: List[float], dimension: int) -> str:
     values = np.asarray(vec, dtype=np.float64)
     if values.shape != (dimension,) or not np.isfinite(values).all():
         raise ValueError(f"Expected one finite {dimension}-dimensional vector")

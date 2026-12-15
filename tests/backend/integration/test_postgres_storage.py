@@ -106,7 +106,7 @@ async def test_versioned_upgrade_preserves_legacy_data_and_deduplicates_attribut
             "INSERT INTO chunks(document_id,chunk_index,content,content_hash,page_number) "
             "VALUES($1,$2,'same legacy content','same-hash',$3) RETURNING id", doc, index, index + 1,
         ))
-    vector = "[1," + ",".join(["0"] * 767) + "]"
+    vector = "[1," + ",".join(["0"] * 1023) + "]"
     await connection.execute("INSERT INTO embeddings(chunk_id,embedding) VALUES($1,$2::vector)", chunks[1], vector)
     citation = json.dumps([{"id": str(chunks[1]), "content": "same legacy content"}])
     await connection.execute(
@@ -147,21 +147,21 @@ async def test_heading_is_indexed_while_retrieval_returns_raw_content(applicatio
     assert [(row["chunk_id"], row["content"]) for row in rows] == [(chunk, "Raw body information.")]
 
 
-async def test_bge_schema_isolated_and_incompatible_reuse_fails(application_database, monkeypatch):
+async def test_mpnet_schema_isolated_and_incompatible_reuse_fails(application_database, monkeypatch):
     from app.config import Settings
 
     connection = application_database
-    bge = Settings(embedding_model="BAAI/bge-m3")
-    monkeypatch.setattr(db, "get_settings", lambda: bge)
+    mpnet = Settings(embedding_model="sentence-transformers/all-mpnet-base-v2")
+    monkeypatch.setattr(db, "get_settings", lambda: mpnet)
     with pytest.raises(RuntimeError, match="dimension"):
         await db.ensure_schema()
-    assert await connection.fetchval("SELECT atttypmod FROM pg_attribute WHERE attrelid='embeddings'::regclass AND attname='embedding'") == 768
+    assert await connection.fetchval("SELECT atttypmod FROM pg_attribute WHERE attrelid='embeddings'::regclass AND attname='embedding'") == 1024
     schema = "forge_hub_test_" + uuid.uuid4().hex
     await connection.execute(f'CREATE SCHEMA "{schema}"')
     await connection.execute(f'SET LOCAL search_path TO "{schema}",public')
     await db.ensure_schema()
     await db.check_schema()
-    assert await connection.fetchval("SELECT atttypmod FROM pg_attribute WHERE attrelid='embeddings'::regclass AND attname='embedding'") == 1024
+    assert await connection.fetchval("SELECT atttypmod FROM pg_attribute WHERE attrelid='embeddings'::regclass AND attname='embedding'") == 768
     monkeypatch.setattr(db, "get_settings", lambda: Settings())
     with pytest.raises(RuntimeError, match="dimension"):
         await db.check_schema()

@@ -11,11 +11,28 @@ RERANKER = "BAAI/bge-reranker-v2-m3"
 
 
 def test_model_dimension_is_bound_to_encoder():
-    assert Settings().embedding_dimension == 768
-    assert Settings(embedding_model=ENCODER).embedding_dimension == 1024
-    for model, size in [(ENCODER, 768), (Settings().embedding_model, 1024)]:
+    defaults = Settings()
+    assert defaults.embedding_model == ENCODER
+    assert defaults.reranker_model == RERANKER
+    assert defaults.embedding_dimension == 1024
+    mpnet = "sentence-transformers/all-mpnet-base-v2"
+    assert Settings(embedding_model=mpnet).embedding_dimension == 768
+    for model, size in [(ENCODER, 768), (mpnet, 1024)]:
         with pytest.raises(ValueError, match="dimension"):
             Settings(embedding_model=model, embedding_dimension=size)
+
+
+def test_default_gate_rejects_incidental_bge_matches_and_respects_overrides():
+    from app.schemas import ChatRequest
+
+    request = ChatRequest(query="Which archive retains logs?", session_id="test")
+    passage = {"content": "The archive contains files.", "dense_score": 0.51,
+               "sparse_score": 0.1, "rerank_score": 0.0}
+    gate = gating.EvidenceEvaluator(Settings().similarity_threshold)
+    assert gate.evaluate(request.query, [passage], request.threshold)[1]
+    assert not gate.evaluate(request.query, [passage], 0.35)[1]
+    assert Settings(embedding_model="sentence-transformers/all-mpnet-base-v2").similarity_threshold == 0.35
+    assert Settings(similarity_threshold=0.6).similarity_threshold == 0.6
 
 
 def test_bge_encoding_and_serialization(monkeypatch):
@@ -48,7 +65,7 @@ def test_bge_reorders_without_overwriting_gate_scores(monkeypatch):
     monkeypatch.setattr(ranker, "_scores", lambda query, texts: [float("nan"), 0.])
     assert ranker.rerank("q", inputs, require_neural=True) == inputs
     assert ranker.backend == "flashrank"
-    assert gating.get_reranker() is not ranker
+    assert gating.get_reranker("ms-marco-TinyBERT-L-2-v2") is not ranker
 
 
 def test_bge_requires_neural_gate_in_production():

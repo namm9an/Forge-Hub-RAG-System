@@ -232,24 +232,10 @@ async def test_chat_cannot_write_to_replacement_session(authenticated_database, 
         assert await connection.fetchval("SELECT COUNT(*) FROM chat_history WHERE session_id='replaced'") == 0
 
 
-async def test_bge_pdf_upload_and_owned_vector_search(authenticated_database, monkeypatch):
-    import numpy as np
-    from app import embeddings
+async def test_bge_pdf_upload_and_owned_vector_search(authenticated_database):
     from tests.rag_eval.benchmark_rag import generate_benchmark_pdf
 
     credentials, connection = authenticated_database
-    cfg = app.dependency_overrides[get_settings]()
-    settings = Settings(**{**cfg.model_dump(exclude={"embedding_dimension"}), "embedding_model": "BAAI/bge-m3"})
-    app.dependency_overrides[get_settings] = lambda: settings
-    monkeypatch.setattr(db, "get_settings", lambda: settings)
-    # Empty rollback-owned schema, independent from the default MPNet fixture.
-    import uuid
-    schema = "forge_hub_test_" + uuid.uuid4().hex
-    await connection.execute(f'CREATE SCHEMA "{schema}"')
-    await connection.execute(f'SET LOCAL search_path TO "{schema}",public')
-    await db.ensure_schema()
-    monkeypatch.setattr(embeddings._model, "get_embedding_dimension", lambda: 1024, raising=False)
-    monkeypatch.setattr(embeddings._model, "encode", lambda texts, **kwargs: np.eye(len(texts), 1024))
     session = "bge-upload"
     headers = credentials("alice")
     pdf = generate_benchmark_pdf(["The archive retains each journal entry for 42 days."])

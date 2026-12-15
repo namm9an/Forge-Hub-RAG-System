@@ -29,7 +29,8 @@ def test_embedding_model_load_honors_device_and_cpu_threads(monkeypatch, device,
     monkeypatch.setattr(embeddings, "SentenceTransformer", load)
     monkeypatch.setattr(torch, "set_num_threads", calls.append)
     monkeypatch.setattr(torch, "get_num_interop_threads", lambda: 1)
-    settings = Settings(embedding_device=device, embedding_cpu_threads=threads)
+    settings = Settings(embedding_model="sentence-transformers/all-mpnet-base-v2",
+                        embedding_device=device, embedding_cpu_threads=threads)
 
     assert embeddings.get_model(settings) is model
     assert calls == [threads, (settings.embedding_model, constructor_device)]
