@@ -1,6 +1,6 @@
 # Forge Hub RAG System
 
-Forge Hub answers questions over PDFs with page-level citations. It combines pgvector and PostgreSQL full-text search, reranks candidates with FlashRank, and streams answers or refuses when the evidence is insufficient.
+Forge Hub answers questions over PDFs with page-level citations. It combines pgvector and PostgreSQL full-text search, reranks candidates with FlashRank by default, and streams answers or refuses when the evidence is insufficient.
 
 [![Python](https://img.shields.io/badge/Python-3.12%2B-blue.svg)](https://python.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.111%2B-009688.svg)](https://fastapi.tiangolo.com)
@@ -18,6 +18,8 @@ Forge Hub answers questions over PDFs with page-level citations. It combines pgv
 | Technical PDF retrieval, 150 labeled questions | **72.5% Recall@5** · **0.663 MRR** |
 | Independent technical holdout, 50 labeled questions | **68.0% Recall@5** · **0.478 MRR** |
 | Live refusal checks, 25 unanswerable questions | **25 of 25** clean refusals |
+
+Across five retrieval configurations, **BGE-M3 with hybrid search and BGE reranking** achieved **88.85% evidence Recall@5** on 130 CPython questions and **81.82%** on 33 questions from RFC 9111 and NIST SP 330. These experiments score supporting spans separately from the chunk-level results above. See the [five-way comparison](results/RAG_RESULTS.md#encoder-and-reranker-comparison).
 
 The backend includes tenant-scoped document search, page-level citations in JSON and streaming responses, and a bounded request queue. See the [evaluation methods and public benchmark results](results/RAG_RESULTS.md).
 
@@ -86,6 +88,10 @@ flowchart TD
 * **Trade-Off:** Bi-encoders embed queries and documents independently into vector space, missing fine-grained token-level cross-interactions. Full cross-encoders provide high precision but are computationally prohibitive to run across an entire database. A two-stage pipeline restricts cross-attention evaluation to the top-20 retrieved candidates, with the quality and latency trade-off measured by the diagnostic harness.
 
 ---
+
+### Optional BGE models
+
+The encoder and reranker are independently configurable. BGE-M3 requires a fresh 1,024-dimensional index. The BGE reranker orders parent passages while FlashRank supplies evidence scores and fallback ranking. See [database setup and model selection](scripts/DB_SETUP.md#optional-bge-trial).
 
 ## Directory Structure
 

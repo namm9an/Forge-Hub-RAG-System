@@ -1,6 +1,6 @@
 # Forge Hub RAG results
 
-Forge Hub indexes PDFs with MPNet embeddings and PostgreSQL full-text search. Weighted reciprocal rank fusion combines dense and lexical ranks. FlashRank reranks the deduplicated union of the top 10 fused and top 10 dense candidates. The evidence gate selects passages for cited generation or returns a refusal.
+By default, Forge Hub indexes PDFs with MPNet embeddings and PostgreSQL full-text search. Weighted reciprocal rank fusion combines dense and lexical ranks. FlashRank reranks the deduplicated union of the top 10 fused and top 10 dense candidates. The evidence gate selects passages for cited generation or returns a refusal.
 
 ## Technical PDF retrieval
 
@@ -10,6 +10,26 @@ Forge Hub indexes PDFs with MPNet embeddings and PostgreSQL full-text search. We
 | Independent technical holdout | 50 | **68.0%** | **0.478** |
 
 The holdout uses passages from the GNU sed manual, RFC 9111, and NIST SP 330. The two technical cohorts also supplied 25 unanswerable questions for live generation. Forge Hub refused all 25. [CPython PDF archive](https://www.python.org/ftp/python/doc/3.11.9/python-3.11.9-docs-pdf-a4.zip)
+
+## Encoder and reranker comparison
+
+We rebuilt the index after correcting chunk boundaries that could emit a duplicate suffix. We compared five configurations on 130 CPython development questions and 33 questions from two other PDFs, [RFC 9111](https://www.rfc-editor.org/rfc/rfc9111) and [NIST SP 330](https://doi.org/10.6028/NIST.SP.330-2019). These two documents also appeared in the earlier technical holdout. The 33 questions cover a subset of that collection.
+
+| Encoder | Candidate pool | Reranker | CPython evidence Recall@5 | CPython MRR | Other PDFs evidence Recall@5 | Other PDFs MRR |
+|---|---|---|---:|---:|---:|---:|
+| MPNet | Hybrid | FlashRank | 83.46% | 0.7040 | 69.70% | 0.4672 |
+| MPNet | Hybrid | BGE | 86.54% | 0.7955 | 66.67% | 0.5952 |
+| MPNet | Dense 20 | BGE | 87.31% | 0.8064 | 66.67% | 0.5997 |
+| BGE-M3 | Dense 20 | BGE | **88.85%** | **0.8087** | 78.79% | 0.6140 |
+| BGE-M3 | Hybrid | BGE | **88.85%** | 0.8035 | **81.82%** | **0.6377** |
+
+Hybrid pools combine the ten highest weighted RRF results with the ten highest dense results and remove duplicates. Dense 20 takes the twenty closest embeddings. We scored the same questions with a 512-token reranker input limit. BGE denotes `BAAI/bge-reranker-v2-m3`.
+
+For question $q$, let $G_q$ be its required evidence spans and $C_q$ the spans covered by the first five ranked passages. Evidence Recall@5 averages $|G_q \cap C_q| / |G_q|$ across questions. Overlapping chunks containing the same span count once. MRR uses the full ranked shortlist before application-level duplicate suppression. These are offline retrieval measurements. The earlier technical results use chunk labels and a different cohort.
+
+The hybrid BGE pair found evidence in the first five for **27/33** questions, compared with **23/33** for the default. It gained seven and lost three. The improvement came from RFC 9111 (9 to 14 hits out of 18), while NIST moved from 14 to 13 out of 15. The exploratory paired difference in evidence Recall@5 was +12.12 percentage points (95% bootstrap interval −6.06 to +30.30, 10,000 resamples, seed 6585). On CPython the difference was +5.38 points (95% interval +0.77 to +10.77).
+
+The reranker-only comparison raised first-place hits from 10 to 17 on the 33 questions but reduced top-five hits by one. We kept the default MPNet and FlashRank pipeline and made [both BGE models optional](../scripts/DB_SETUP.md#optional-bge-trial).
 
 ## Public benchmarks
 
