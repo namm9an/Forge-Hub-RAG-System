@@ -49,9 +49,7 @@ benchmark_results.json
 
 
 # Local evaluation inputs, reports, and disposable services
-/tests/rag_eval/*.json
-/tests/rag_eval/*.jsonl
-/tests/rag_eval/results/
+/tests/rag_eval/
 /tests/backend/fixtures/golden_rag_eval.json
 /tests/**/*.pdf
 /tests/**/*.sqlite*

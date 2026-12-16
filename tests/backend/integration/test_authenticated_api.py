@@ -11,6 +11,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from app import app, db
 from app.config import Settings, get_settings
+from tests.backend.pdf_fixture import make_pdf
 
 pytestmark = [pytest.mark.postgres, pytest.mark.asyncio]
 
@@ -41,12 +42,11 @@ def authenticated_database(monkeypatch, postgres_connection):
 
 
 async def test_two_signed_users_cannot_access_each_others_data(authenticated_database):
-    from tests.rag_eval.benchmark_rag import generate_benchmark_pdf
     credentials, connection = authenticated_database
     a, b = credentials("alice"), credentials("bob")
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         response = await client.post("/api/documents/upload", headers=a, params={"session_id": "alice-session"},
-            files={"files": ("evidence.pdf", generate_benchmark_pdf(["Write-ahead logging records durable changes before data pages are written."]), "application/pdf")})
+            files={"files": ("evidence.pdf", make_pdf(["Write-ahead logging records durable changes before data pages are written."]), "application/pdf")})
         assert response.status_code == 200, response.text
         document_id = response.json()["documents"][0]["document_id"]
         assert (await client.get("/api/documents", headers=a, params={"session_id": "alice-session"})).json()["documents"]
@@ -233,12 +233,10 @@ async def test_chat_cannot_write_to_replacement_session(authenticated_database, 
 
 
 async def test_bge_pdf_upload_and_owned_vector_search(authenticated_database):
-    from tests.rag_eval.benchmark_rag import generate_benchmark_pdf
-
     credentials, connection = authenticated_database
     session = "bge-upload"
     headers = credentials("alice")
-    pdf = generate_benchmark_pdf(["The archive retains each journal entry for 42 days."])
+    pdf = make_pdf(["The archive retains each journal entry for 42 days."])
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
         upload = await client.post("/api/documents/upload", headers=headers, params={"session_id": session},
                                    files={"files": ("archive.pdf", pdf, "application/pdf")})

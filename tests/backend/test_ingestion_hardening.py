@@ -1,20 +1,19 @@
 """Ingestion/storage contracts with synthetic PDFs and explicit fake tokenizers/models."""
 
-import ast
 import asyncio
 from contextlib import nullcontext
 import io
 import json
-from pathlib import Path
 import threading
 from time import perf_counter
 from types import SimpleNamespace
-from typing import List
 
 import httpx
 import numpy as np
 import pytest
 from fastapi import HTTPException, UploadFile
+
+from tests.backend.pdf_fixture import make_pdf
 
 
 class CharacterTokenizer:
@@ -141,12 +140,7 @@ async def test_cancelled_request_keeps_worker_slot_until_work_finishes(monkeypat
 
 @pytest.fixture
 def pdf_bytes():
-    source = Path(__file__).resolve().parents[2] / "tests/rag_eval/benchmark_rag.py"
-    definitions = [n for n in ast.parse(source.read_text(encoding="utf-8")).body
-                   if isinstance(n, ast.FunctionDef) and n.name in {"_escape_pdf_text", "generate_benchmark_pdf"}]
-    namespace = {"List": List}
-    exec(compile(ast.Module(body=definitions, type_ignores=[]), str(source), "exec"), namespace)
-    return namespace["generate_benchmark_pdf"](["Synthetic document evidence for isolated ingestion contracts."])
+    return make_pdf(["Synthetic document evidence for isolated ingestion contracts."])
 
 
 @pytest.fixture
@@ -497,10 +491,9 @@ ET""")
 @pytest.mark.parametrize("kind", ["empty-text", "truncated", "non-pdf"])
 async def test_rejected_document_formats_leave_no_session_or_content(authenticated_app, pdf_bytes, kind):
     from app import db
-    from tests.rag_eval.benchmark_rag import generate_benchmark_pdf
 
     content = {
-        "empty-text": generate_benchmark_pdf([""]),
+        "empty-text": make_pdf([""]),
         "truncated": pdf_bytes[:40],
         "non-pdf": b"<document>ordinary non-PDF text</document>",
     }[kind]
@@ -524,7 +517,6 @@ async def test_real_pdf_rejection_profiles(authenticated_app, pdf_bytes, kind, s
     from pypdf import PdfReader, PdfWriter
 
     from app import db
-    from tests.rag_eval.benchmark_rag import generate_benchmark_pdf
 
     output = io.BytesIO()
     if kind == "scanned":
@@ -540,7 +532,7 @@ async def test_real_pdf_rejection_profiles(authenticated_app, pdf_bytes, kind, s
     elif kind == "corrupt":
         content = pdf_bytes[:40]
     else:
-        content = generate_benchmark_pdf([f"Ordinary inventory record on page {page}." for page in range(1, 502)])
+        content = make_pdf([f"Ordinary inventory record on page {page}." for page in range(1, 502)])
 
     try:
         import psutil

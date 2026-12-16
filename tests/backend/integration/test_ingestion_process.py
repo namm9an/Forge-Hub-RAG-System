@@ -11,6 +11,7 @@ import httpx
 import pytest
 
 from conftest import ContractEncoder, _postgres_port, _real_create_pool, _test_database_url
+from tests.backend.pdf_fixture import make_pdf
 
 
 SESSION = "ingestion-crash-check"
@@ -19,9 +20,7 @@ QUERY = "orchard inventory"
 
 
 async def _upload(client, filename):
-    from tests.rag_eval.benchmark_rag import generate_benchmark_pdf
-
-    content = generate_benchmark_pdf([f"The {filename.removesuffix('.pdf')} orchard inventory lists twelve trees."])
+    content = make_pdf([f"The {filename.removesuffix('.pdf')} orchard inventory lists twelve trees."])
     return await client.post(
         "/api/documents/upload", params={"session_id": SESSION},
         files={"files": (filename, content, "application/pdf")},

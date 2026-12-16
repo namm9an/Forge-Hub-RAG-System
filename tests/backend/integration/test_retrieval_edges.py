@@ -1,8 +1,4 @@
-"""Exercise production HTTP and ranking against a rollback-owned PostgreSQL schema.
-
-    python -m pytest -c apps/backend/pyproject.toml -p tests.backend.conftest \
-        tests/rag_eval/test_edges.py --run-postgres -q
-"""
+"""Exercise real retrieval in a rollback-owned PostgreSQL schema."""
 from difflib import SequenceMatcher
 
 import httpx
@@ -13,7 +9,7 @@ from app.auth import verify_token
 from app.chat import _perform_hybrid_retrieval, _rank_parent_candidates
 from app.config import get_settings
 from tests.backend.integration.test_authenticated_api import authenticated_database
-from tests.rag_eval.benchmark_rag import generate_benchmark_pdf
+from tests.backend.pdf_fixture import make_pdf
 
 pytestmark = [pytest.mark.postgres, pytest.mark.asyncio]
 _original_get_ranker = gating.CrossEncoderReranker._get_ranker
@@ -44,7 +40,7 @@ async def upload(client, headers, session, pages, name="cedar.pdf"):
         "/api/documents/upload",
         params={"session_id": session},
         headers=headers,
-        files={"files": (name, generate_benchmark_pdf(pages), "application/pdf")},
+        files={"files": (name, make_pdf(pages), "application/pdf")},
     )
     assert response.status_code == 200, response.text
     return response.json()["documents"][0]["document_id"]
