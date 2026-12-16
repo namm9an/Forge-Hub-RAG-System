@@ -30,21 +30,13 @@ def test_provider_keys_are_redacted_from_settings_representation():
 
 
 @pytest.mark.asyncio
-async def test_live_evaluation_can_bound_reasoning_without_changing_normal_generation(monkeypatch):
+async def test_provider_generation_omits_evaluation_reasoning_override(monkeypatch):
     from app import chat
-    from tests.rag_eval.evaluate_quality import budgeted_completion
     payloads = []
     def handler(request):
         payloads.append(json.loads(request.content))
         return httpx.Response(200,json={'choices':[{'finish_reason':'stop','message':{'content':'synthetic answer'}}]})
     real_client = httpx.AsyncClient
     monkeypatch.setattr(chat.httpx, 'AsyncClient', lambda **kwargs: real_client(transport=httpx.MockTransport(handler),**kwargs))
-    reservations = []
-    budget = SimpleNamespace(reserve=lambda label, model: reservations.append((label, model)))
-    settings = SimpleNamespace(llm_provider="gemini", gemini_api_key="synthetic", llm_model="gemini-flash",
-                               provider_timeout_seconds=5)
-    assert await budgeted_completion(settings, [], budget, "test") == "synthetic answer"
-    assert payloads[0]["reasoning_effort"] == "low"
-    assert reservations == [("test", "gemini-flash")]
     await chat._llm_complete_openrouter('synthetic',[], 'gemini-flash')
-    assert 'reasoning_effort' not in payloads[1]
+    assert 'reasoning_effort' not in payloads[0]

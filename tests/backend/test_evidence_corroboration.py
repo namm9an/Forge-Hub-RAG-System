@@ -1,5 +1,4 @@
 from app.gating import EvidenceEvaluator, REFUSAL_MESSAGE
-from tests.rag_eval.evaluate_golden import GOLDEN, load_golden
 import math
 import pytest
 
@@ -34,19 +33,6 @@ def test_table_header_can_answer_a_column_label_question():
     assert evaluator.evaluate(query, [explicit])[1] is False
 
 
-@pytest.mark.parametrize("case_id, page", [
-    ("eval_025", 1), ("eval_026", 3), ("eval_027", 4),
-    ("eval_028", 5), ("eval_029", 7), ("eval_030", 8),
-])
-def test_high_topic_relevance_cannot_supply_missing_answer(case_id, page):
-    if not GOLDEN.is_file():
-        pytest.skip("local eval data not present")
-    golden = load_golden()
-    query = next(case["query"] for case in golden["cases"] if case["id"] == case_id)
-    candidate = {"content": golden["pages"][page - 1], "dense_score": 0.9, "rerank_score": 0.99}
-    assert EvidenceEvaluator().evaluate(query, [candidate])[1:] == (True, REFUSAL_MESSAGE)
-
-
 @pytest.mark.parametrize("question, evidence", [
     ("Which encryption algorithm protects mail?", "Mail encryption uses AES-256."),
     ("What minimum Recall@10 is guaranteed?", "Guaranteed Recall@10 is 0.9."),
@@ -72,6 +58,12 @@ def test_evidence_that_bears_the_requested_answer_remains_eligible(question, evi
     ("How long is an archive session retained?", "An archive session sends a heartbeat every 10 seconds."),
     ("What minimum Recall@10 is guaranteed?", "The dashboard shows Recall@10."),
     ("What minimum Recall@10 is guaranteed?", "Recall@10 is not tracked, and latency is 12 ms."),
+    ("Which encryption algorithm protects journal records?", "Journal records are stored locally."),
+    ("What minimum Recall@5 is guaranteed?", "Search returns 48 candidates for Recall@5 reporting."),
+    ("Which minimum document age does fusion enforce?", "Fusion combines scores from two rankings."),
+    ("How long can a follower keep a read lease?", "Followers request a read lease from the leader."),
+    ("Which broker topic receives outbox events?", "Outbox events are sent asynchronously."),
+    ("How many days are old histogram buckets retained?", "Histogram buckets store latency samples."),
 ])
 def test_related_field_or_value_without_answer_is_refused(question, evidence):
     candidate = {"content": evidence, "dense_score": 0.9, "rerank_score": 0.99}
