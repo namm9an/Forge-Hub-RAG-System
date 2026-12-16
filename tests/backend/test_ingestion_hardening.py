@@ -332,7 +332,7 @@ def test_pdf_resource_limits_stop_processing(monkeypatch, limit):
     from app.config import get_settings
 
     settings = get_settings().model_copy(update={"max_pages_per_document": 1, "max_extracted_chars": 3})
-    page = SimpleNamespace(edges=[], extract_text=lambda **options: "more than three characters")
+    page = SimpleNamespace(edges=[], extract_text=lambda **options: "more than three characters", close=lambda: None)
     pages = [page, page] if limit == "pages" else [page]
     monkeypatch.setattr(documents.pdfplumber, "open", lambda *args: nullcontext(SimpleNamespace(pages=pages)))
     with pytest.raises(HTTPException) as error:
@@ -348,10 +348,12 @@ def test_pdf_prose_uses_configured_spacing(monkeypatch):
         assert use_text_flow
         return f"spacing {x_tolerance}"
 
-    page = SimpleNamespace(edges=[], extract_text=extract_text)
+    closed = []
+    page = SimpleNamespace(edges=[], extract_text=extract_text, close=lambda: closed.append(True))
     monkeypatch.setattr(documents.pdfplumber, "open", lambda *args: nullcontext(SimpleNamespace(pages=[page])))
     settings = get_settings().model_copy(update={"pdf_x_tolerance": 2.0})
     assert documents._extract_pdf(b"%PDF-synthetic", settings) == ([(1, "spacing 2.0")], 1)
+    assert closed == [True]
 
 
 def test_two_column_pdf_keeps_continuation_sentences_together(pdf_bytes):

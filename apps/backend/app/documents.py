@@ -164,9 +164,16 @@ def _extract_pdf(file_bytes: bytes, settings: Settings):
                 extracted.append((number, text))
         return extracted, len(pages)
 
+    def extract_and_release(page):
+        # Keep text only. PDFPlumber otherwise caches each page's full layout until the file closes.
+        try:
+            return _extract_page_text(page, x_tolerance=settings.pdf_x_tolerance)
+        finally:
+            page.close()
+
     try:
         with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
-            result = collect(pdf.pages, lambda page: _extract_page_text(page, x_tolerance=settings.pdf_x_tolerance))
+            result = collect(pdf.pages, extract_and_release)
             if result[0]:
                 return result
     except HTTPException:

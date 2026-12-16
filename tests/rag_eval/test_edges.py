@@ -267,3 +267,27 @@ async def test_pgvector_dedup_uses_only_owned_candidates_in_the_same_session(edg
     ]
     result = await deduplicate_ranked_candidates(ranked, top_k=2, session_id="ledger", user_id=principal.user_id)
     assert [row.chunk_id for row in result] == [str(a), str(c)]
+
+
+async def test_bge_comparison_returns_only_the_two_session_documents(edge_client, neural_settings):
+    from app.chat import citation_tag
+    from app.schemas import Source
+
+    client, credentials = edge_client
+    headers = credentials("alice")
+    async with client:
+        a = await upload(client, headers, "retail", ["The return period is 14 days."], "guide.pdf")
+        b = await upload(client, headers, "retail", ["The return period is 30 days."], "terms.pdf")
+        await upload(client, headers, "separate", ["The return period is 90 days."], "older.pdf")
+        result = await client.post("/api/chat", headers=headers, json={
+            "session_id": "retail", "query": "What is the return period?",
+        })
+    assert result.status_code == 200, result.text
+    body = result.json()
+    sources = [Source(**row) for row in body["sources"]]
+    assert {s.document_id for s in sources} == {a, b}
+    assert body["confidence"] == "AMBIGUOUS" and not body["refusal_triggered"]
+    assert all(citation_tag(s) in body["answer"] for s in sources)
+    assert "14 days" in body["answer"] and "30 days" in body["answer"]
+    assert "90 days" not in body["answer"]
+    assert gating.get_reranker(neural_settings.reranker_model, neural_settings.reranker_max_length).backend == "bge"

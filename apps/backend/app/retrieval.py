@@ -5,8 +5,10 @@ from typing import List, Dict, Any, Optional
 from uuid import UUID
 from fastapi import APIRouter, Query, Depends, HTTPException
 
-from .config import get_settings, Settings
+from .bge import expand_terms
+from .config import BGE_ENCODER, get_settings, Settings
 from .auth import Principal, require_user
+from .conflicts import claim_signatures
 from .db import fetch, get_pool
 from .embeddings import get_model_async, embed_query, _as_pgvector
 from .schemas import HybridSearchRequest, HybridSearchResponse, SearchResultItem
@@ -169,7 +171,8 @@ async def retrieve_candidates(
 ) -> List[SearchResultItem]:
     """One owner-scoped retrieval path shared by search and chat."""
     model = await get_model_async(settings)
-    query_vector = _as_pgvector(await embed_query(model, query, cache_owner=user_id), settings.embedding_dimension)
+    dense_query = expand_terms(query) if settings.embedding_model == BGE_ENCODER else query
+    query_vector = _as_pgvector(await embed_query(model, dense_query, cache_owner=user_id), settings.embedding_dimension)
     dense, sparse = await asyncio.gather(
         _dense_search(query_vector, session_id, candidate_k, user_id=user_id),
         _sparse_search(query, session_id, candidate_k, user_id=user_id),
@@ -218,17 +221,21 @@ async def deduplicate_ranked_candidates(candidates, *, top_k: int, session_id: s
         text = " ".join(content.casefold().split())
         words = re.findall(r"\w+", text)
         shingles = {tuple(words[start:start + 5]) for start in range(len(words) - 4)}
+        doc = item.get("document_id") if isinstance(item, dict) else item.document_id
+        values = claim_signatures(content)
         if any(
             (text and text == other_text)
-            or frozenset((chunk_id, other_id)) in semantic_pairs
-            or (shingles and other_shingles and len(shingles & other_shingles) / len(shingles | other_shingles) >= 0.8)
-            for _, other_id, other_text, other_shingles in kept
+            or ((doc == other_doc or values == other_values) and (
+                frozenset((chunk_id, other_id)) in semantic_pairs
+                or (shingles and other_shingles and len(shingles & other_shingles) / len(shingles | other_shingles) >= 0.8)
+            ))
+            for _, other_id, other_text, other_shingles, other_doc, other_values in kept
         ):
             continue
-        kept.append((item, chunk_id, text, shingles))
+        kept.append((item, chunk_id, text, shingles, doc, values))
         if len(kept) == top_k:
             break
-    return [item for item, _, _, _ in kept]
+    return [row[0] for row in kept]
 
 
 @router.post("/hybrid", response_model=HybridSearchResponse)

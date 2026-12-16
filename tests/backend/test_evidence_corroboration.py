@@ -112,3 +112,185 @@ def test_neural_only_mode_rejects_missing_inference_before_returning_candidates(
     monkeypatch.setattr(ranker, "_get_ranker", lambda: None)
     with pytest.raises(NeuralRerankUnavailable):
         ranker.rerank("network", [{"content": "network routing"}], require_neural=True)
+
+
+@pytest.mark.parametrize("question, text, supported", [
+    ("Which young visitors can enter the zoo without paying?", "The zoo admits children for free.", True),
+    ("Which minors receive free tickets at Orion?", "Orion offers complimentary tickets to children.", True),
+    ("Which minors receive free tickets at Orion?", "Orion charges children for tickets.", False),
+    ("Which minors receive free tickets at Orion?", "Orion offers free lunch to children.", False),
+    ("Which children can enter Orion for free?", "Children are not admitted for free at Orion.", False),
+    ("How long is the basic trial?", "The basic trial expires after thirty days.", True),
+    ("Which young visitors can enter the zoo without paying?", "The zoo provides free parking.", False),
+    ("Which encryption algorithm protects the archive?", "Children may visit the archive for free.", False),
+])
+def test_choice_paraphrases_keep_field_and_price_requirements(question, text, supported):
+    evidence = {"content": text, "dense_score": 0.8, "rerank_score": 0.92}
+    assert EvidenceEvaluator().evaluate(question, [evidence])[1] is not supported
+
+
+def test_technical_search_preserves_question_and_explicit_operators():
+    from app.bge import expand_terms
+    q = "How to sort values from largest to smallest?"
+    assert expand_terms(q).startswith(q)
+    assert "descending" in expand_terms(q)
+    for exact in ('"octets"', 'octets OR data', 'octets -bytes', 'Which version?', 'octets ' * 571):
+        assert expand_terms(exact) == exact
+
+
+@pytest.mark.parametrize("other, conflict", [
+    ("The warranty lasts 30 days.", True),
+    ("Warranty expires after two weeks.", False),
+    ("Warranty is 336 hours.", False),
+    ("Warranty is 14 credits.", False),
+    ("Warranty is 15 days for students.", False),
+    ("Extended warranty lasts 30 days.", False),
+])
+def test_compare_same_policy_across_distinct_documents(other, conflict):
+    from app.conflicts import conflicting_claims
+    from app.schemas import Source
+    a = Source(id="1", document_id="a", content="Warranty lasts 14 days.")
+    b = Source(id="2", document_id="b", content=other)
+    assert bool(conflicting_claims("How long is the warranty?", [a, b])) == conflict
+    assert not conflicting_claims("What is the delivery time?", [a, b])
+    assert not conflicting_claims("Warranty?", [a, b.model_copy(update={"document_id": "a"})])
+
+
+@pytest.mark.parametrize("evidence, supported", [
+    ("Error is less noisy than accuracy across training runs.", True),
+    ("The reported metric varies less across trials.", True),
+    ("The measurement was not reported.", False),
+    ("A less noisy room was used for the trial.", False),
+    ("The metric was more variable across runs.", False),
+])
+def test_variability_question_needs_the_requested_comparison(evidence, supported):
+    question = "Which measurement fluctuated less across trials?"
+    candidate = {"content": evidence, "dense_score": 0.8, "rerank_score": 0.91}
+    assert EvidenceEvaluator().evaluate(question, [candidate])[1] is not supported
+
+
+def test_search_terms_preserve_named_subject_and_original_question():
+    from app.bge import expand_terms
+    question = "How big are the smallest and largest models in the Orion family?"
+    assert "parameter" in expand_terms(question)
+    assert expand_terms(question).startswith(question)
+    assert expand_terms("How big is the largest island?") == "How big is the largest island?"
+    q = "Which measurement varied less across experiments?"
+    assert "less noisy" in expand_terms(q)
+    assert "less noisy" not in expand_terms("Which measurement varied more?")
+
+
+def test_different_explanations_require_two_relevant_documents():
+    from app.conflicts import alternative_explanations
+    from app.schemas import Source
+    a = Source(id="a", document_id="a", content="Seasonal fluctuations are caused by rainfall.")
+    b = Source(id="b", document_id="b", content=(
+        "We propose an al- ternative explanation for seasonal fluctuations: sensor drift rather than rainfall."
+    ))
+    q = "Do the papers agree about seasonal fluctuations?"
+    assert alternative_explanations(q, [a, b]) == [(a, a.content), (b, b.content)]
+    assert alternative_explanations(q, [b, a]) == [(a, a.content), (b, b.content)]
+    assert not alternative_explanations(q, [a, b.model_copy(update={"document_id": "a"})])
+    assert not alternative_explanations("Compare the papers on salinity.", [a, b])
+    assert not alternative_explanations("What is the date of the rainfall paper?", [a, b])
+    assert not alternative_explanations(q, [a.model_copy(update={"content": "We measured seasonal fluctuations."}), b])
+    assert not alternative_explanations(q, [b, b.model_copy(update={"document_id": "c"})])
+
+
+@pytest.mark.parametrize("other, expected", [
+    ("Insulation decreases heat loss.", True),
+    ("Insulation increases heat loss.", False),
+    ("Insulation decreases heat loss in winter.", False),
+    ("Insulation may decrease heat loss.", False),
+    ("Insulation decreases noise.", False),
+    ("Poor insulation decreases heat loss.", False),
+])
+def test_directional_claims_keep_qualifiers(other, expected):
+    from app.conflicts import conflicting_claims
+    from app.schemas import Source
+    a = Source(id="a", document_id="a", content="Insulation increases heat loss.")
+    b = Source(id="b", document_id="b", content=other)
+    assert bool(conflicting_claims("Does insulation affect heat loss?", [a, b])) == expected
+    assert not conflicting_claims("What is the service interval?", [a, b])
+
+
+@pytest.mark.parametrize("excerpt, supported", [
+    ("Orion models range from 1 billion to 5 billion parameters.", True),
+    ("Vega models range from 1 billion to 5 billion parameters.", False),
+    ("Orion models use 1 billion parameters.", False),
+    ("Orion has 1B parameters and trained on 6 billion tokens.", False),
+    ("Orion has 1B, 2B, and 7B parameters.", True),
+    ("Orion models trained on 2 billion to 7 billion tokens.", False),
+])
+def test_model_sizes_need_both_endpoints_and_the_named_family(excerpt, supported):
+    q = "How big are the smallest and largest members of the Orion family?"
+    candidate = {"content": excerpt, "dense_score": 0.85, "rerank_score": 0.99}
+    assert EvidenceEvaluator().evaluate(q, [candidate])[1] is not supported
+
+
+@pytest.mark.parametrize("left, right, expected", [
+    ("Rainfall is correlated with yield.", "Rainfall is not correlated with yield.", True),
+    ("Rainfall can be predicted from humidity.", "Rainfall cannot be predicted from humidity.", True),
+    ("Rainfall can be predicted from humidity.", "Rainfall cannot be predicted from temperature.", False),
+    ("Rainfall is predictable in June.", "Rainfall is not predictable in July.", False),
+    ("Rainfall is predictable.", "Rainfall is not only predictable.", False),
+])
+def test_comparison_preserves_conditions(left, right, expected):
+    from app.conflicts import conflicting_claims
+    from app.schemas import Source
+    a = Source(id="a", document_id="a", content=left)
+    b = Source(id="b", document_id="b", content=right)
+    assert bool(conflicting_claims("Compare rainfall, humidity, yield and predictability in June.", [a, b])) == expected
+
+
+@pytest.mark.parametrize("query, expected", [
+    ("How many groups were the hardest programming tasks split into?", "difficulty buckets"),
+    ("At which difficulty did the task score fall short of forecasts?", "underperforming predictions"),
+    ("What is the link between damaged octets and transcoding?", "bytes"),
+])
+def test_search_supplies_terminology_without_replacing_the_question(query, expected):
+    from app.bge import expand_terms
+    expanded = expand_terms(query)
+    assert expanded.startswith(query) and expected in expanded
+
+
+@pytest.mark.parametrize("query", [
+    "How many groups visited the museum?",
+    "Did sales fall short of the forecast?",
+    'How many groups of "hardest coding tasks"?',
+    "Count the groups.\nPrevious user questions: Which tasks were hard?",
+    "How big are the smallest and largest scale models on this shelf?",
+])
+def test_unrelated_searches_keep_their_own_meaning(query):
+    from app.bge import expand_terms
+    assert expand_terms(query) == query
+
+
+@pytest.mark.parametrize("question, statement, other, expected", [
+    ("What is the annual fee for plan C?", "Annual fee for plan B is 40 credits.", "Annual fee for plan B is 60 credits.", False),
+    ("How many days is the 2025 trial?", "Trial length in 2024 is 7 days.", "Trial length in 2024 is 21 days.", False),
+    ("How long is the warranty?", "Warranty is not 14 days.", "Warranty is not 7 days.", False),
+    ("Is the trend reproducible?", "The trend is reproducible.", "The trend is not reproducible.", True),
+])
+def test_claims_respect_the_requested_scope(question, statement, other, expected):
+    from app.conflicts import conflicting_claims
+    from app.schemas import Source
+    a = Source(id="a", document_id="a", content=statement)
+    b = Source(id="b", document_id="b", content=other)
+    assert bool(conflicting_claims(question, [a, b])) == expected
+
+
+def test_the_same_explanation_in_two_papers_is_not_an_alternative():
+    from app.conflicts import alternative_explanations
+    from app.schemas import Source
+    a = Source(id="a", document_id="a", content="Seasonal fluctuations are caused by rainfall.")
+    b = Source(id="b", document_id="b", content="An alternative explanation for seasonal fluctuations is rainfall.")
+    assert not alternative_explanations("Compare seasonal fluctuations.", [a, b])
+
+
+def test_claim_comparison_does_not_merge_question_topics():
+    from app.conflicts import conflicting_claims
+    from app.schemas import Source
+    a = Source(id="a", document_id="a", content="Transit time is 7 days.")
+    b = Source(id="b", document_id="b", content="Transit time is 5 days.")
+    assert not conflicting_claims("What is the transit insurance fee?", [a, b])

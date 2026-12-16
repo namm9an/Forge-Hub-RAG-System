@@ -31,6 +31,40 @@ The hybrid BGE pair found evidence in the first five for **27/33** questions, co
 
 The reranker-only comparison raised first-place hits from 10 to 17 on the 33 questions but reduced top-five hits by one. Forge Hub now defaults to [both BGE models](../scripts/DB_SETUP.md#model-selection-and-upgrades) with hybrid retrieval. FlashRank still scores evidence for refusals and provides fallback ranking. The comparison measures retrieval only. The earlier refusal and generation results apply to the baseline.
 
+## Paired technical questions
+
+We compared the same BGE hybrid pipeline with and without technical search terms on 70 pairs of questions. Each pair asks for the same evidence in two ways. A success requires **every required passage group** in the top five. A pair succeeds only when both versions succeed.
+
+| Search input | Direct | Reworded | Both |
+|---|---:|---:|---:|
+| Original wording | 66/70 | 58/70 | 54/70 |
+| Original wording with technical search terms | 66/70 | 62/70 | 58/70 |
+
+Four reworded questions improved and none regressed on this set. The remaining eight pairs where only the direct version succeeded illustrate the limits of the vocabulary rules. The questions informed development, so this is a regression check. It does not establish general accuracy or test generated answers.
+
+The local replay rebuilt BGE-M3 vectors for 539 passages from the CPython, RFC 9111 and NIST collections. We used the same corrected labels and saved PostgreSQL keyword orders in both runs. We used half precision for local GPU inference and normalized the vectors in single precision. Of 149 distinct ranking inputs, 134 reused a saved BGE order with the same question, model revision and candidate set. The other 15 were scored again. The benchmark stops before answer filtering and generation. The original fixtures and raw rankings remain local.
+
+## Full document checks
+
+The local API indexed five complete PDFs across three sessions, covering 257 pages and 820 chunks. We tested 26 questions with history disabled and the BGE threshold set to 0.55. The API used cached vectors matched to the extracted text. We reran the affected questions after adjusting search terms and comparison handling. These are development checks on a small sample.
+
+| Check | Result |
+|---|---|
+| Direct technical questions | 8/8 retrieved the expected page and phrases |
+| Reworded versions | 6/8 met the same criterion |
+| Unsupported questions | 5/5 refused with no sources |
+| Comparisons of two papers | 2/2 cited both papers and distinguished an alternative explanation from a contradiction. 1/2 matched both predefined pages |
+| Two control questions | 2/2 retrieved the expected passages without a conflict warning |
+| Additional model-size question | 0/1 matched the specified page |
+
+The two rewording misses involved grouping tasks by difficulty and excluding draws from a win rate. Manual review found the same claim on another page for the missed comparison and the additional model-size question. We retained the original page labels. These checks measure retrieved evidence and refusals. They do not measure the accuracy of generated answers or general scientific contradiction detection.
+
+A separate integration test uses two documents with different return periods. It requires both citations, an ambiguous answer and exclusion of a third document from a different session.
+
+### Local generation check
+
+With a local Qwen3.5 0.8B model and a synthetic two-page PDF, one regular response and one streamed response contained the correct fact and exact citation. A third, unsupported question was refused. All three exchanges were saved. Earlier attempts missed citations or refused a supported question. The successful run used revised instructions and rephrased one question. This checks the response paths with one local model. Hosted providers were outside this test.
+
 ## BGE evidence checks
 
 With BGE-M3 and BGE reranker v2-m3, the local API indexed synthetic PDFs in

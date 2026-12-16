@@ -23,7 +23,9 @@ The following table reports the original MPNet and FlashRank baseline. The new B
 
 Across five retrieval configurations, **BGE-M3 with hybrid search and BGE reranking** achieved **88.85% evidence Recall@5** on 130 CPython questions and **81.82%** on 33 questions from RFC 9111 and NIST SP 330. These experiments score supporting spans separately from the chunk-level results above. See the [five-way comparison](results/RAG_RESULTS.md#encoder-and-reranker-comparison).
 
-A [local BGE check](results/RAG_RESULTS.md#bge-evidence-checks) recovered the required fact on 11 of 12 answerable questions and refused all six unsupported questions in a fresh synthetic set.
+On [70 pairs of technical questions](results/RAG_RESULTS.md#paired-technical-questions), adding technical search terms increased the number of pairs where both phrasings retrieved the required evidence from **54 to 58**. This is a development-set result. In a separate [five-PDF check](results/RAG_RESULTS.md#full-document-checks), chat retrieved the expected passages for **8/8 direct** and **6/8 reworded** questions and refused **5/5 unsupported** questions.
+
+An earlier [local BGE check](results/RAG_RESULTS.md#bge-evidence-checks) recovered the required fact on 11 of 12 answerable questions and refused all six unsupported questions in a fresh synthetic set.
 
 The backend includes tenant-scoped document search, page-level citations in JSON and streaming responses, and a bounded request queue. See the [evaluation methods and public benchmark results](results/RAG_RESULTS.md).
 
@@ -92,6 +94,14 @@ flowchart TD
 * **Trade-Off:** Bi-encoders embed queries and documents independently into vector space, missing fine-grained token-level cross-interactions. Full cross-encoders provide high precision but are computationally prohibitive to run across an entire database. A two-stage pipeline restricts cross-attention evaluation to the top-20 retrieved candidates, with the quality and latency trade-off measured by the diagnostic harness.
 
 ---
+
+### Reworded questions and conflicting sources
+
+For some technical phrases, Forge Hub adds related terms to BGE search and ranking. For example, a question asking for values from largest to smallest also searches for descending order. The original question stays intact for keyword search, evidence checks and the answer. Quoted searches and explicit operators bypass expansion.
+
+If two documents in the same session give different values for the same policy, chat can quote both passages and mark confidence as `AMBIGUOUS`. The comparison handles selected durations, dates, credit amounts, percentages written in words and simple opposing scientific claims. It treats equivalent durations such as 14 days and two weeks as equal. A comparison question can also surface an explicit alternative explanation without asserting that either paper is wrong.
+
+Both response modes use the same citations and save them in chat history. These checks operate on retrieved passages. Missing evidence, different names for a subject, tables and implicit disagreements can escape detection. The absence of a warning does not establish agreement.
 
 ### Upgrading an existing index
 

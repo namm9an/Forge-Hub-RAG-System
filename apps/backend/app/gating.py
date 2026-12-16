@@ -12,13 +12,21 @@ import re
 import threading
 from typing import List, Dict, Any, Tuple, Optional, Union
 from loguru import logger
-from .bge import BGEReranker
+from .bge import BGEReranker, LOW_VARIATION, MEASUREMENT, model_range_subject
 from .config import BGE_RERANKER
 from .schemas import ConfidenceLevel, SearchResultItem, Source
 
 REFUSAL_MESSAGE = "The provided documents do not contain sufficient context to answer this question."
 
+_MODEL_SIZE = r"\b\d+(?:\.\d+)?\s*(?:[kmbt]|million|billion|trillion)\b"
+_PARAMETER_RANGE = re.compile(
+    rf"{_MODEL_SIZE}(?:\s+parameters?)?(?:\s*(?:,(?:\s+and)?|to|and|[-\u2013])\s*{_MODEL_SIZE})+\s+parameters?\b",
+    re.I,
+)
 _METRIC = re.compile(r"\b[a-z][\w.-]*@\d+\b", re.I)
+_CHILDREN = re.compile(r"\b(?:children|child|kids?|minors?|young (?:visitors|guests|people))\b", re.I)
+_ADMISSION = re.compile(r"\b(?:enter|entry|admit(?:s|ted)?|admission|tickets?)\b", re.I)
+_FREE = re.compile(r"\b(?:free|complimentary|without paying|at no (?:cost|charge))\b", re.I)
 _CHOICE = re.compile(r"^(?:and\s+)?(?:which|what (?:minimum|maximum))\s+(?:minimum\s+|maximum\s+)?", re.I)
 _COLUMN_LABEL_QUESTION = re.compile(
     r"^which (?:table )?column\s+(?:indicates|shows|lists|reports)\s+(.+?)"
@@ -35,7 +43,12 @@ _UNSPECIFIED_FIELD = re.compile(
 )
 _PROTOCOL = re.compile(r"\b(?:TLS|SSL|HTTPS?|SSH|TCP|UDP|QUIC|DNS|SMTP|IPsec|gRPC|AMQP|MQTT)\b", re.I)
 _TIME_UNIT = r"(?:milliseconds?|seconds?|minutes?|hours?|days?|weeks?|months?|years?)"
-_AMOUNT = r"\b(?:\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|a|an|half)[\s-]*"
+NUMBER_WORDS = {word: i for i, word in enumerate(
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
+    "fifteen sixteen seventeen eighteen nineteen".split()
+)}
+NUMBER_WORDS.update(twenty=20, thirty=30, forty=40, fifty=50, sixty=60, seventy=70, eighty=80, ninety=90)
+_AMOUNT = rf"\b(?:\d+(?:\.\d+)?|{'|'.join(NUMBER_WORDS)}|a|an|half)[\s-]*"
 _DURATION_QUESTION = re.compile(rf"^(?:and\s+)?how (?:long|many {_TIME_UNIT})\b", re.I)
 _DURATION = re.compile(rf"{_AMOUNT}{_TIME_UNIT}\b|\b(?:indefinitely|permanently)\b", re.I)
 _LENGTH = re.compile(
@@ -79,7 +92,28 @@ def _corroborates_question(question: str, excerpt: str) -> bool:
         ):
             return True
 
+    family = model_range_subject(question)
+    if family is not None:
+        if family and not re.search(rf"\b{re.escape(family)}\b", excerpt, re.I):
+            return False
+        return bool(_PARAMETER_RANGE.search(excerpt))
+
     choice = _CHOICE.match(question)
+    if choice and MEASUREMENT.match(question, choice.end()) and LOW_VARIATION.search(question):
+        return any(
+            MEASUREMENT.search(sentence) and LOW_VARIATION.search(sentence)
+            and not re.search(r"\b(?:not|never|neither)\b", sentence, re.I)
+            for sentence in split_into_sentences(excerpt)
+        )
+    if choice and _CHILDREN.match(question, choice.end()) and _FREE.search(question):
+        topic = _terms(_FREE.sub("", _CHILDREN.sub("", question))) - _QUESTION_FILLER - {"which"}
+        return any(
+            _CHILDREN.search(sentence) and _FREE.search(sentence)
+            and (not _ADMISSION.search(question) or _ADMISSION.search(sentence))
+            and not re.search(r"\b(?:not|never|except|excluding)\b", sentence, re.I)
+            and topic & _terms(sentence)
+            for sentence in split_into_sentences(excerpt)
+        )
     if choice:
         phrase = re.findall(r"\b[^\W\d_]+\b", question[choice.end():])
         if phrase and phrase[0].istitle() and len(phrase) > 2:
@@ -123,7 +157,7 @@ def split_into_sentences(text: str) -> List[str]:
     """
     if not text or not text.strip():
         return []
-    raw = re.split(r"(?<=[.!?])\s+", text.strip())
+    raw = re.split(r"(?<=[.!?])(?<!\bi\.e\.)(?<!\be\.g\.)\s+", text.strip(), flags=re.I)
     sentences = [s.strip() for s in raw if s.strip()]
     return sentences if sentences else [text.strip()]
 
