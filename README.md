@@ -13,30 +13,20 @@ Forge Hub answers questions over PDFs with page-level citations. It combines BGE
 
 ## Results
 
-The following table reports the original MPNet and FlashRank baseline. The new BGE defaults were evaluated separately below.
+We chose **BGE-M3 with hybrid search and BGE reranker v2-m3** after comparing five configurations. It tied for the best evidence recall on CPython and led on the other two PDFs. Evidence Recall@5 measures how much of the required evidence appears in the first five results.
 
-| Evaluation | Measured result |
-| :--- | :--- |
-| Technical PDF retrieval, 150 labeled questions | **72.5% Recall@5** · **0.663 MRR** |
-| Independent technical holdout, 50 labeled questions | **68.0% Recall@5** · **0.478 MRR** |
-| Live refusal checks, 25 unanswerable questions | **25 of 25** clean refusals |
+| Technical questions | MPNet + FlashRank | BGE-M3 + BGE reranker |
+|---|---:|---:|
+| CPython documentation (130) | 83.46% | **88.85%** |
+| RFC 9111 and NIST SP 330 (33) | 69.70% | **81.82%** |
 
-Across five retrieval configurations, **BGE-M3 with hybrid search and BGE reranking** achieved **88.85% evidence Recall@5** on 130 CPython questions and **81.82%** on 33 questions from RFC 9111 and NIST SP 330. These experiments score supporting spans separately from the chunk-level results above. See the [five-way comparison](results/RAG_RESULTS.md#encoder-and-reranker-comparison).
+Adding technical search terms improved retrieval for both wordings of a question from **54 to 58 of 70 pairs**. In a separate five-PDF check, chat retrieved the expected passages for **8/8 direct** and **6/8 reworded** questions and refused **5/5 unsupported** questions.
 
-On [70 pairs of technical questions](results/RAG_RESULTS.md#paired-technical-questions), adding technical search terms increased the number of pairs where both phrasings retrieved the required evidence from **54 to 58**. This is a development-set result. In a separate [five-PDF check](results/RAG_RESULTS.md#full-document-checks), chat retrieved the expected passages for **8/8 direct** and **6/8 reworded** questions and refused **5/5 unsupported** questions.
-
-An earlier [local BGE check](results/RAG_RESULTS.md#bge-evidence-checks) recovered the required fact on 11 of 12 answerable questions and refused all six unsupported questions in a fresh synthetic set.
-
-The backend includes tenant-scoped document search, page-level citations in JSON and streaming responses, and a bounded request queue. See the [evaluation methods and public benchmark results](results/RAG_RESULTS.md).
+These development checks measure retrieval and refusals. See the [model comparison, generation checks and limitations](results/RAG_RESULTS.md) for the full results.
 
 ## Architecture Overview
 
-Naive RAG pipelines suffer from three systemic failure modes in production:
-1. **Semantic Drift & Lexical Blindness:** Dense-only bi-encoders fail on exact technical identifiers, acronyms, and error codes; sparse-only BM25 fails on semantic paraphrasing.
-2. **Context Distraction & Prompt Dilution:** Stuffing raw 500+ token chunks into an LLM context introduces irrelevant sentences, confusing long-context attention heads.
-3. **Unchecked Hallucination on Unanswerable Queries:** Standard RAG pipelines force generation regardless of retrieved context quality, generating plausible-sounding fabrications.
-
-Forge Hub addresses these failures with a two-stage hybrid retrieval and evidence-gated generation pipeline:
+Forge Hub combines exact keyword matches with semantic search. It checks whether the retrieved passages support an answer before sending them to the generation model.
 
 ```mermaid
 flowchart TD
@@ -74,26 +64,12 @@ flowchart TD
 
 ---
 
-## Key Engineering Decisions & Trade-Offs
+## Engineering decisions
 
-### 1. PostgreSQL 16 + pgvector vs. Standalone Vector Databases
-* **Decision:** Consolidate relational metadata, document content, full-text indexes, and high-dimensional vector embeddings into PostgreSQL 16 with `pgvector` and `HNSW`.
-* **Trade-Off:** Dedicated vector databases (Pinecone, Qdrant, Milvus) offer specialized distributed clustering for $100\text{M}+$ vectors. However, in enterprise document environments ($< 10\text{M}$ vectors), managing separate vector and relational stores introduces distributed state synchronization risks, dual authorization models, and eventual consistency lag. PostgreSQL provides single-transaction ACID guarantees, cross-table relational joins, cascading foreign keys (`ON DELETE CASCADE`), and transactional rollback on failed ingestions.
-
-### 2. Reciprocal Rank Fusion (RRF) vs. Linear Score Summation
-* **Decision:** Merge dense cosine similarity and sparse `ts_rank_cd` scores using rank-based Reciprocal Rank Fusion ($k=60$) rather than normalizing and adding raw scores:
-  $$\text{RRF}(d) = \sum_{m \in M} \frac{w_m}{60 + \text{rank}_m(d)}$$
-* **Trade-Off:** Dense cosine distances are bounded $[0, 1]$, whereas lexical BM25/`ts_rank_cd` scores are unbounded and sensitive to document length and term frequency. Directly combining them via weighted summation requires domain-specific score calibration that breaks when query distribution shifts. RRF relies exclusively on positional rank, guaranteeing robust, distribution-invariant fusion without manual calibration.
-
-### 3. 350-token chunks
-* **Decision:** Enforce a strict ceiling of 350 tokens (with 50-token sliding overlap) during document segmentation.
-* **Trade-Off:** Forge Hub caps encoder inputs at 384 tokens for both BGE-M3 and MPNet. The chunk limit keeps each passage within this budget. Chunks count actual model tokens including special tokens, preserve source spans and split oversized units when necessary.
-
-### 4. Stage-2 Cross-Encoder Reranking
-* **Decision:** BGE reranker v2-m3 orders up to 20 hybrid candidates. FlashRank supplies the evidence scores used for refusal decisions and takes over ordering if BGE scoring fails.
-* **Trade-Off:** Bi-encoders embed queries and documents independently into vector space, missing fine-grained token-level cross-interactions. Full cross-encoders provide high precision but are computationally prohibitive to run across an entire database. A two-stage pipeline restricts cross-attention evaluation to the top-20 retrieved candidates, with the quality and latency trade-off measured by the diagnostic harness.
-
----
+- **PostgreSQL and pgvector** keep document ownership, text, and vectors in one database. An upload can roll back all three together.
+- **Hybrid search** finds exact identifiers and paraphrases. Reciprocal rank fusion combines result positions because keyword and vector scores use different scales.
+- **350-token chunks** with up to 50 tokens of overlap leave room within the 384-token encoder input limit.
+- **BGE reranking** scores up to 20 candidates. FlashRank still supplies the scores used by the refusal checks and can take over ranking if BGE scoring fails.
 
 ### Reworded questions and conflicting sources
 
@@ -133,8 +109,7 @@ Forge-Hub-RAG-System/
 │   ├── bootstrap.sql                # PostgreSQL 16 schema, HNSW & GIN DDL
 │   └── validate_db.sql              # Database verification script
 ├── tests/
-│   ├── backend/                     # Backend unit and integration tests
-│   └── rag_eval/                    # Retrieval and evaluation tooling
+│   └── backend/                     # Unit, integration and retrieval regression tests
 ├── results/                         # Evaluation methods and measured results
 ├── docker-compose.yml               # PostgreSQL 16 + pgvector container definition
 ├── package.json                     # npm workspace commands
@@ -217,7 +192,7 @@ The existing prototype must adopt this contract before integration; frontend wor
 
 The test suite covers chunking boundaries, HNSW schema compatibility, Reciprocal Rank Fusion mechanics, score divergence, cross-encoder reranking, and evidence gating refusals.
 
-Run the test suite from the repository root:
+Run the offline suite from the repository root.
 ```bash
 python -m pytest -q -c apps/backend/pyproject.toml tests/backend
 ```
@@ -225,12 +200,10 @@ python -m pytest -q -c apps/backend/pyproject.toml tests/backend
 Set `FORGE_HUB_TEST_DATABASE_URL` to a disposable loopback `forge_hub_test` PostgreSQL database with pgvector before running the integration suite. The tests create temporary schemas.
 
 ```bash
-python -m pytest -q -c apps/backend/pyproject.toml tests/backend --run-postgres
-python -m pytest -q -c apps/backend/pyproject.toml -p tests.backend.conftest tests/rag_eval --ignore=tests/rag_eval/test_regression.py --run-postgres
-python -m pytest -q -c apps/backend/pyproject.toml tests/rag_eval/test_regression.py
+python -m pytest -q -c apps/backend/pyproject.toml tests/backend --run-postgres --run-protocol
 ```
 
-Evaluation checks that depend on local labels or baselines skip when those inputs are absent. The [results page](results/RAG_RESULTS.md) lists the public data sources and reproduction commands.
+The protocol tests start a temporary loopback server. Neural retrieval tests use locally cached BGE and FlashRank weights. Run with `-rs` to see skipped checks. Synthetic PDFs are created in memory. No benchmark downloads or private labels are required.
 
 ---
 

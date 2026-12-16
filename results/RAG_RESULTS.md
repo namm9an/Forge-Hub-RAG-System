@@ -1,15 +1,8 @@
 # Forge Hub RAG results
 
-The historical baseline indexes PDFs with MPNet embeddings and PostgreSQL full-text search. Weighted reciprocal rank fusion combines dense and lexical ranks. FlashRank reranks the deduplicated union of the top 10 fused and top 10 dense candidates. The evidence gate selects passages for cited generation or returns a refusal.
+## Why the default uses hybrid BGE retrieval
 
-## Technical PDF retrieval (MPNet and FlashRank)
-
-| Dataset | Answerable questions | Recall@5 | MRR |
-| :--- | ---: | ---: | ---: |
-| Labeled questions from the CPython 3.11.9 documentation PDFs | 150 | **72.5%** | **0.663** |
-| Independent technical holdout | 50 | **68.0%** | **0.478** |
-
-The holdout uses passages from the GNU sed manual, RFC 9111, and NIST SP 330. The two technical cohorts also supplied 25 unanswerable questions for live generation. Forge Hub refused all 25. [CPython PDF archive](https://www.python.org/ftp/python/doc/3.11.9/python-3.11.9-docs-pdf-a4.zip)
+BGE-M3 with hybrid search and BGE reranker v2-m3 matched the best top-five evidence recall on CPython. On the other two PDFs, hybrid retrieval found the required evidence for 27 of 33 questions, compared with 26 for dense BGE and 23 for the previous hybrid pipeline. The small sample leaves uncertainty about the size of the gain. FlashRank continues to score passage support for refusal decisions.
 
 ## Encoder and reranker comparison
 
@@ -25,11 +18,11 @@ We rebuilt the index after correcting chunk boundaries that could emit a duplica
 
 Hybrid pools combine the ten highest weighted RRF results with the ten highest dense results and remove duplicates. Dense 20 takes the twenty closest embeddings. We scored the same questions with a 512-token reranker input limit. BGE denotes `BAAI/bge-reranker-v2-m3`.
 
-For question $q$, let $G_q$ be its required evidence spans and $C_q$ the spans covered by the first five ranked passages. Evidence Recall@5 averages $|G_q \cap C_q| / |G_q|$ across questions. Overlapping chunks containing the same span count once. MRR uses the full ranked shortlist before application-level duplicate suppression. These are offline retrieval measurements. The earlier technical results use chunk labels and a different cohort.
+For question $q$, let $G_q$ be its required evidence spans and $C_q$ the spans covered by the first five ranked passages. Evidence Recall@5 averages $|G_q \cap C_q| / |G_q|$ across questions. Overlapping chunks containing the same span count once. MRR uses the full ranked shortlist before application-level duplicate suppression. These are offline retrieval measurements. The historical baseline results use chunk labels and a different cohort.
 
 The hybrid BGE pair found evidence in the first five for **27/33** questions, compared with **23/33** for the MPNet and FlashRank baseline. It gained seven and lost three. The improvement came from RFC 9111 (9 to 14 hits out of 18), while NIST moved from 14 to 13 out of 15. The exploratory paired difference in evidence Recall@5 was +12.12 percentage points (95% bootstrap interval −6.06 to +30.30, 10,000 resamples, seed 6585). On CPython the difference was +5.38 points (95% interval +0.77 to +10.77).
 
-The reranker-only comparison raised first-place hits from 10 to 17 on the 33 questions but reduced top-five hits by one. Forge Hub now defaults to [both BGE models](../scripts/DB_SETUP.md#model-selection-and-upgrades) with hybrid retrieval. FlashRank still scores evidence for refusals and provides fallback ranking. The comparison measures retrieval only. The earlier refusal and generation results apply to the baseline.
+The reranker-only comparison raised first-place hits from 10 to 17 on the 33 questions but reduced top-five hits by one. Forge Hub now defaults to [both BGE models](../scripts/DB_SETUP.md#model-selection-and-upgrades) with hybrid retrieval. FlashRank still scores evidence for refusals and provides fallback ranking. The comparison measures retrieval only. The historical public benchmark results below apply to the baseline.
 
 ## Paired technical questions
 
@@ -83,6 +76,15 @@ to ten. It also cost one recovered fact. The fresh check used 0.55 without
 retuning. One paraphrase about free admission produced a false refusal.
 These small samples do not establish a general refusal rate.
 
+## Technical PDF retrieval (MPNet and FlashRank)
+
+| Dataset | Answerable questions | Recall@5 | MRR |
+| :--- | ---: | ---: | ---: |
+| Labeled questions from the CPython 3.11.9 documentation PDFs | 150 | **72.5%** | **0.663** |
+| Independent technical holdout | 50 | **68.0%** | **0.478** |
+
+The holdout uses passages from the GNU sed manual, RFC 9111, and NIST SP 330. The two technical cohorts also supplied 25 unanswerable questions for live generation. Forge Hub refused all 25. [CPython PDF archive](https://www.python.org/ftp/python/doc/3.11.9/python-3.11.9-docs-pdf-a4.zip)
+
 ## Public benchmarks (MPNet and FlashRank)
 
 | Benchmark and evaluated scope | Top-five evidence-page hit rate | Evidence-page Recall@5 | Page MRR@5 |
@@ -101,14 +103,6 @@ These small samples do not establish a general refusal rate.
 
 Groq rate limits capped live FinanceBench coverage at 81 of the 150 retrieval questions.
 
-## Reproduce
+## Verification scope
 
-Run these commands from the repository root with the backend dependencies installed and `FORGE_HUB_TEST_DATABASE_URL` pointing to a disposable loopback pgvector database.
-
-```bash
-python -m pytest -q -c apps/backend/pyproject.toml -p tests.backend.conftest tests/rag_eval --ignore=tests/rag_eval/test_regression.py --run-postgres
-python -m pytest -q -c apps/backend/pyproject.toml tests/rag_eval/test_regression.py
-python tests/rag_eval/financebench_eval.py --full-documents --output tests/rag_eval/results/financebench.json
-```
-
-The FinanceBench evaluation fetches inputs from the pinned revision and writes its output locally. To run the technical retrieval regression, provide the local `golden.jsonl`, `golden_labels.json`, and `baseline.json` under `tests/rag_eval/`.
+The [backend tests](../README.md#verification--testing) exercise ingestion, retrieval, refusal, citations and session isolation with synthetic documents. The original benchmark runs used local scripts, labels and model caches. Repeating those measurements requires the original inputs and tooling, which are outside this repository.
