@@ -12,10 +12,19 @@ export function mountSphere(canvas: HTMLCanvasElement) {
   const gl = canvas.getContext('webgl2', { alpha: true, antialias: true });
   if (!gl) return;
   const renderer = new WebGLRenderer({ canvas, context: gl, alpha: true, antialias: true });
+  let failed = false;
+  function fallback() {
+    failed = true;
+    canvas.removeAttribute('data-ready');
+    cancelAnimationFrame(frame);
+  }
+  renderer.debug.onShaderError = fallback;
+  canvas.addEventListener('webglcontextlost', fallback);
   const scene = new Scene();
   const camera = new OrthographicCamera(-1, 1, 1, -1, 0.01, 10);
   camera.position.z = 3;
   const time = { value: 0 };
+  const unfurl = { value: 0 };
   const cursor = { value: 0 };
   const geometry = new BufferGeometry();
   // The ribbons span the dome from left to right. Short, independent trails skim its surface.
@@ -56,9 +65,9 @@ export function mountSphere(canvas: HTMLCanvasElement) {
     transparent: true,
     depthWrite: false,
     depthTest: false,
-    uniforms: { time, cursor },
+    uniforms: { time, cursor, unfurl },
     vertexShader: `
-    uniform float time,cursor;
+    uniform float time,cursor,unfurl;
     varying vec4 pigment;
     void main() {
       float t=time*.48;
@@ -95,8 +104,18 @@ export function mountSphere(canvas: HTMLCanvasElement) {
         opacity=(.026+.34*glint*glint)*(.4+seed)*(1.-smoothstep(.28,1.,abs(v)));
       }
       vec3 point=radius*vec3(sin(a),cos(a)*cos(depth),cos(a)*sin(depth));
-      pigment=vec4(gold,opacity);
       gl_Position=projectionMatrix*modelViewMatrix*vec4(point,1.);
+      float printed=smoothstep(.23,1.,unfurl);
+      gl_Position.xy*=1.+.28*sin(unfurl*3.14159);
+      if(seed<0.) opacity*=1.-smoothstep(.1,.63,unfurl);
+      else {
+        float line=floor((v+1.)*9.);
+        float width=.36+.19*fract(line*.73);
+        vec2 row=vec2(-.52+width*(1.+position.x/1.571),-.06-line*.035);
+        gl_Position.xy=mix(gl_Position.xy,row,printed);
+        opacity=mix(opacity,.025,printed);
+      }
+      pigment=vec4(mix(gold,vec3(.141,.125,.11),smoothstep(.53,.88,unfurl)),opacity);
     }`,
     fragmentShader: `varying vec4 pigment;void main(){gl_FragColor=pigment;}`,
   });
@@ -110,15 +129,16 @@ export function mountSphere(canvas: HTMLCanvasElement) {
     visible = false;
   function draw(now: number) {
     frame = 0;
-    if (!visible || document.hidden) return;
+    if (failed || !visible || document.hidden) return;
     if (!motion.matches) {
       time.value += Math.min(0.06, (now - last) / 1000);
       cursor.value += (target - cursor.value) * 0.05;
       frame = requestAnimationFrame(draw);
     }
+    unfurl.value = motion.matches ? 0 : Math.min(1, Math.max(0, scrollY / (0.7 * innerHeight)));
     last = now;
     renderer.render(scene, camera);
-    if (!canvas.hasAttribute('data-ready')) canvas.setAttribute('data-ready', '');
+    if (!failed && !canvas.hasAttribute('data-ready')) canvas.setAttribute('data-ready', '');
   }
   function refresh() {
     cancelAnimationFrame(frame);
@@ -155,6 +175,7 @@ export function mountSphere(canvas: HTMLCanvasElement) {
   resize();
   return () => {
     canvas.removeAttribute('data-ready');
+    canvas.removeEventListener('webglcontextlost', fallback);
     size.disconnect();
     observer.disconnect();
     cancelAnimationFrame(frame);

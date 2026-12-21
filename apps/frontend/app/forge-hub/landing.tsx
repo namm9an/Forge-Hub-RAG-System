@@ -1,21 +1,36 @@
 'use client';
 import Image from 'next/image';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { MagneticText } from '@/components/ui/morphing-cursor';
 import { mountMotion } from './motion';
+import { Investigation } from './investigation';
 import Opening from './opening';
 
+const photoHeights = { forest: 1280, library: 729, pages: 1209, lens: 1280, ribbon: 2880 };
+function Photo({ name, wide = false }: { name: keyof typeof photoHeights; wide?: boolean }) {
+  const base = '/forge-hub/photos/' + name + '-';
+  const sizes = name === 'library' ? [960, 1920, 3840, 7901] : [960, 1920, 3840];
+  return (
+    <picture className="photo">
+      <source
+        srcSet={sizes.map((w) => base + w + '.jpg ' + w + 'w').join(', ')}
+        sizes={
+          wide
+            ? name === 'library'
+              ? 'max(100vw, min(1900px, 180vh))'
+              : 'max(100vw, min(1440px, 140vh))'
+            : '(max-width: 850px) 90vw, 33vw'
+        }
+      />
+      <Image src={base + '1920.jpg'} alt="" width={1920} height={photoHeights[name]} unoptimized />
+    </picture>
+  );
+}
+
+const results = 'https://github.com/namm9an/Forge-Hub-RAG-System/blob/main/results/RAG_RESULTS.md';
 export default function Landing() {
   const root = useRef<HTMLDivElement>(null);
-  const source = useRef<HTMLElement>(null);
-  const [selected, setSelected] = useState(false);
-  const [revealed, setRevealed] = useState(false);
-  useEffect(() => mountMotion(root.current!, setRevealed), []);
-  function selectSource() {
-    setSelected(true);
-    if (source.current && source.current.getBoundingClientRect().bottom > innerHeight)
-      source.current.scrollIntoView({ block: 'center' });
-  }
+  useEffect(() => mountMotion(root.current!), []);
   return (
     <div className="landing" id="top" ref={root}>
       <a className="skip" href="#main">
@@ -23,14 +38,16 @@ export default function Landing() {
       </a>
       <Opening />
       <header id="start">
-        <a className="brand" href="#start">
+        <a className="brand" href="#top">
           <Image width={40} height={40} unoptimized src="/forge-hub/mark.svg" alt="" />
           Forge Hub
         </a>
         <nav aria-label="Main">
-          <a href="#proof">Example</a>
-          <a href="#how-it-works">How it works</a>
+          <a href="#library">Explore</a>
+          <a href="#inside">Inside</a>
+          <a href="#how-it-works">Results</a>
           <a href="#faq">FAQs</a>
+          <a href="/workspace">Workspace ↗</a>
         </nav>
       </header>
       <main id="main">
@@ -41,158 +58,56 @@ export default function Landing() {
               <br />
               has a source.
             </h1>
-            <a className="action" href={revealed ? '#proof' : '#hero-image'}>
-              {revealed ? 'Read the answer' : 'Reveal the source'}{' '}
-              <span aria-hidden="true">{revealed ? '↓' : '↗'}</span>
-            </a>
+            <p>Ask your PDFs a question. Follow the answer back to the lines that support it.</p>
           </div>
-          <figure
-            id="hero-image"
-            tabIndex={-1}
-            aria-label="RFC 6585, page 3, section 4. The response may include a Retry-After header."
-          >
-            <div className="paper">
-              <Image
-                className="scan"
-                width={1530}
-                height={1980}
-                unoptimized
-                src="/forge-hub/page.png"
-                alt="Page 3 of RFC 6585, with section 4 on 429 Too Many Requests."
-              />
-              <div className="line"></div>
-              <div className="cover" aria-hidden="true">
+          <figure id="hero-image" aria-label="Wildlife identification model, sample evaluation">
+            <button type="button" className="paper" aria-label="Fan out the evaluation pages">
+              <span className="cover" aria-hidden="true">
                 <canvas width="1080" height="1350"></canvas>
-                <div className="coverTitle">
-                  RFC 6585<small>Additional HTTP Status Codes</small>
-                </div>
-                <span className="publisher">IETF &nbsp; / &nbsp; April 2012</span>
-              </div>
-              <div className="glass" aria-hidden="true">
+                <span className="coverTitle">
+                  Wildlife<small>Camera trap study</small>
+                </span>
+                <span className="publisher">Field archive &nbsp; / &nbsp; 01</span>
+              </span>
+              <span className="glass" aria-hidden="true">
                 <canvas width="495" height="1350"></canvas>
-              </div>
-            </div>
-            <figcaption>
-              RFC 6585 <span>Page 3 &nbsp; / &nbsp; §4</span>
-            </figcaption>
+              </span>
+            </button>
           </figure>
         </section>
-        <section id="proof">
-          <div className="pair">
-            <div>
-              <h2>Which header may tell a client how long to wait after a 429?</h2>
-              <p className="answer">
-                The 429 Too Many Requests response may include a <strong>Retry‑After</strong> header
-                that tells the client how long to wait before sending another request
-                <button
-                  id="cite"
-                  aria-label="Highlight source 1, RFC 6585, page 3"
-                  aria-controls="source"
-                  aria-pressed={selected}
-                  onClick={selectSource}
-                >
-                  [1]
-                </button>
-                .
-              </p>
-              <small>Recorded answer</small>
-            </div>
-            <article id="source" ref={source} className={selected ? 'selected' : undefined}>
-              <a
-                href="https://www.ietf.org/ietf-ftp/rfc/rfc6585.txt.pdf#page=3"
-                target="_blank"
-                rel="noopener"
-              >
-                RFC 6585 · Page 3 · §4 ↗
-              </a>
-              <blockquote>
-                “The response representations SHOULD include details explaining the condition, and
-                <mark>
-                  MAY include a Retry-After header indicating how long to wait before making a new
-                  request.
-                </mark>
-                ”
-              </blockquote>
-              <span role="status">{selected && 'Selected source 1'}</span>
-            </article>
-          </div>
-          <div className="metrics">
-            <div>
-              <b>68% Recall@5</b>50 independent technical questions
-            </div>
-            <div>
-              <b>25 of 25 refused</b>Unanswerable questions across two technical sets
-            </div>
-          </div>
-          <details>
-            <summary>How we measured this</summary>
-            <p>
-              Recall@5 measures the share of labelled passages found in the first five results,
-              averaged over questions on GNU sed, RFC 9111 and NIST SP 330. Refusals were measured
-              separately during live generation across both technical sets.
-              <a href="https://github.com/namm9an/Forge-Hub-RAG-System/blob/dad58ca3b5ddc1c0d12d1ad91a3be9a2f402f0b4/results/RAG_RESULTS.md">
-                Read the methodology ↗
-              </a>
-            </p>
-          </details>
-        </section>
-        <section className="problem">
-          <h2>Must you wait an hour?</h2>
-          <div className="clips">
-            <div>
-              Example
-              <div
-                className="crop"
-                role="img"
-                aria-label="Example response. Retry-After: 3600"
-              ></div>
-            </div>
-            <div>
-              Rule
-              <div
-                className="crop rule"
-                role="img"
-                aria-label="The rule says MAY include a Retry-After header"
-              ></div>
-            </div>
-          </div>
-          <p>One hour is the example. The wait can vary.</p>
-        </section>
-        <section className="inside">
-          <h2>Inside Forge Hub</h2>
-          <div className="excerpt">
-            <div>
-              RFC-6585.pdf <span>Page 3 &nbsp; / &nbsp; §4</span>
-            </div>
-            <h3>429 Too Many Requests</h3>
-            <p>
-              The 429 status code indicates that the user has sent too many requests in a given
-              amount of time (“rate limiting”).
-            </p>
-            <p>
-              The response representations SHOULD include details explaining the condition, and
-              <mark>
-                MAY include a Retry-After header indicating how long to wait before making a new
-                request.
-              </mark>
-            </p>
-            <a
-              href="https://www.ietf.org/ietf-ftp/rfc/rfc6585.txt.pdf#page=3"
-              target="_blank"
-              rel="noopener"
-            >
-              Read the original PDF ↗
-            </a>
-          </div>
-        </section>
+        <Investigation>
+          <Photo name="library" wide />
+        </Investigation>
         <section id="how-it-works">
-          <h2>
-            <MagneticText text="How it works" />
-          </h2>
+          <div className="resultIntro">
+            <h2>Did the right passages surface?</h2>
+            <p>
+              We marked the evidence each question needed, then measured how much appeared in the
+              first five results.
+            </p>
+          </div>
           <ol>
-            <li>Add a PDF</li>
-            <li>Ask a question</li>
-            <li>Check the citation</li>
+            <li>
+              <Photo name="pages" />
+              <span className="measure">88.85</span>%
+              <small>Average evidence coverage for 130 questions about Python.</small>
+            </li>
+            <li>
+              <Photo name="lens" />
+              <span className="measure">81.82</span>%
+              <small>
+                27 of 33 questions about caching and measurement standards had the evidence they
+                needed.
+              </small>
+            </li>
+            <li>
+              <Photo name="ribbon" />
+              <span className="measure">58</span> of 70 pairs
+              <small>
+                With technical search terms added, both wordings found all the evidence in 58 pairs,
+                up from 54.
+              </small>
+            </li>
           </ol>
         </section>
         <section id="faq">
@@ -200,28 +115,39 @@ export default function Landing() {
           <div>
             <details>
               <summary>Which PDFs work?</summary>
-              <p>Use a PDF with selectable text. Image-only scans need text recognition first.</p>
+              <p>
+                Use PDFs with selectable text. A workspace accepts up to three files totalling 50
+                MiB, with up to 500 pages per file. Image-only scans need text recognition first.
+              </p>
             </details>
             <details>
               <summary>What if the answer is missing?</summary>
               <p>Forge Hub can decline to answer. Rephrase the question or add another PDF.</p>
             </details>
+
             <details>
-              <summary>What does [1] open?</summary>
-              <p>The cited excerpt, its filename and the page number when available.</p>
+              <summary>What goes to the answer provider?</summary>
+              <p>
+                When generation is needed, the configured provider receives your question, relevant
+                conversation context and selected excerpts. Try a public document first.
+              </p>
             </details>
             <details>
               <summary>How long does a session last?</summary>
-              <p>By default, it expires after an hour of inactivity.</p>
+              <p>
+                The default timeout is one hour of inactivity. Use Reset to delete a workspace and
+                its contents yourself.
+              </p>
             </details>
           </div>
         </section>
         <section className="close">
+          <Photo name="forest" wide />
           <h2>
             <MagneticText text="Read it in context." />
           </h2>
-          <a className="action" href="#hero-image">
-            Back to the source <span aria-hidden="true">↑</span>
+          <a className="action" href="/workspace">
+            Open workspace <span aria-hidden="true">↗</span>
           </a>
         </section>
       </main>
@@ -237,9 +163,8 @@ export default function Landing() {
             <MagneticText text="Forge Hub" hoverText="Back to top" />
           </a>
           <nav aria-label="Footer">
-            <a href="https://github.com/namm9an/Forge-Hub-RAG-System/blob/dad58ca3b5ddc1c0d12d1ad91a3be9a2f402f0b4/results/RAG_RESULTS.md">
-              Technical results ↗
-            </a>
+            <a href="/workspace">Workspace</a>
+            <a href={results}>Benchmark notes ↗</a>
             <a href="https://github.com/namm9an/Forge-Hub-RAG-System">GitHub ↗</a>
           </nav>
         </div>

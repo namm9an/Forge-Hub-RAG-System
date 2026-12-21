@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
+import Wordmark from './wordmark';
 import { Volume2, VolumeX } from 'lucide-react';
 
 export default function Opening() {
@@ -11,43 +12,72 @@ export default function Opening() {
     const surface = canvas.current!;
     let mounted = true,
       dispose: (() => void) | undefined;
-    import('./sphere')
-      .then(({ mountSphere }) => {
-        if (mounted) dispose = mountSphere(surface);
-      })
-      .catch(() => {
-        surface.removeAttribute('data-ready');
-      });
+    // A deep link into the investigation shouldn't download the WebGL renderer.
+    const approach = new IntersectionObserver(
+      ([entry]) => {
+        if (!entry.isIntersecting) return;
+        approach.disconnect();
+        import('./sphere')
+          .then(({ mountSphere }) => {
+            if (mounted) dispose = mountSphere(surface);
+          })
+          .catch(() => {
+            surface.removeAttribute('data-ready');
+          });
+      },
+      { rootMargin: '50% 0px' }
+    );
+    approach.observe(surface);
     const reduced = matchMedia('(prefers-reduced-motion: reduce)');
     const player = audio.current!;
+    let lastPosition = -1;
     function scroll() {
       const y = Math.min(1, Math.max(0, scrollY / innerHeight));
+      if (y === lastPosition) return;
+      lastPosition = y;
       if (!reduced.matches) {
-        surface.style.transform = 'translateY(' + y * 42 + '%)';
+        surface.parentElement!.style.setProperty(
+          '--light',
+          String(Math.max(0, Math.min(1, (y - 0.26) / 0.32)))
+        );
+        surface.style.transform = 'translateY(' + y * 38 + '%)';
         surface.style.opacity = String(1 - y * y);
       } else {
+        surface.parentElement!.style.removeProperty('--light');
         surface.style.transform = '';
         surface.style.opacity = '';
       }
       player.volume = 0.26 * (1 - y);
       if (y === 1 && !player.paused) player.pause();
     }
+    function motionChange() {
+      lastPosition = -1;
+      scroll();
+    }
+    function pause() {
+      player.pause();
+    }
     function hide() {
       if (document.hidden) player.pause();
     }
     document.addEventListener('visibilitychange', hide);
+    window.addEventListener('pagehide', pause);
+    document.addEventListener('freeze', pause);
     window.addEventListener('scroll', scroll, { passive: true });
-    reduced.addEventListener('change', scroll);
+    reduced.addEventListener('change', motionChange);
     window.addEventListener('resize', scroll);
     scroll();
     return () => {
       mounted = false;
+      approach.disconnect();
       dispose?.();
-      reduced.removeEventListener('change', scroll);
+      reduced.removeEventListener('change', motionChange);
       window.removeEventListener('resize', scroll);
       player.pause();
       window.removeEventListener('scroll', scroll);
       document.removeEventListener('visibilitychange', hide);
+      window.removeEventListener('pagehide', pause);
+      document.removeEventListener('freeze', pause);
     };
   }, []);
   async function toggle() {
@@ -70,6 +100,7 @@ export default function Opening() {
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 h-full w-full"
       />
+      <Wordmark />
       <audio
         ref={audio}
         loop
