@@ -4,10 +4,8 @@ const nextConfig = {
   async redirects() {
     return [{ source: '/forge-hub/index.html', destination: '/forge-hub', permanent: false }];
   },
-  experimental: {
-    typedRoutes: true
-  }
+  serverExternalPackages: ['@simplewebauthn/server'],
+  typedRoutes: true,
 };
 
 module.exports = nextConfig;
-

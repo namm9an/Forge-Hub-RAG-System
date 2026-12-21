@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useRef } from 'react';
-import { cn } from '@/lib/utils';
+import { clsx } from 'clsx';
 
 type MagneticTextProps = { text: string; hoverText?: string; className?: string };
 
@@ -59,7 +59,7 @@ export function MagneticText({ text, hoverText = text, className }: MagneticText
   return (
     <span
       ref={ref}
-      className={cn('magnetic relative inline-flex items-center justify-center', className)}
+      className={clsx('magnetic relative inline-flex items-center justify-center', className)}
     >
       {text}
       <span
