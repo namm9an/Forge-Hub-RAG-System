@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 from typing import List, Optional, Any, Dict, Literal, Annotated
 from enum import Enum
 
@@ -69,6 +69,7 @@ class HybridSearchRequest(BaseModel):
 
 
 class SearchResultItem(BaseModel):
+    _linked_ids: set[str] = PrivateAttr(default_factory=set)
     chunk_id: str
     document_id: str
     filename: str

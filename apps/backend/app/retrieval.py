@@ -6,6 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Query, Depends, HTTPException
 
 from .bge import expand_terms
+from .multihop import expansion, interleave, title_graph
 from .config import BGE_ENCODER, get_settings, Settings
 from .auth import Principal, require_user
 from .conflicts import claim_signatures
@@ -164,10 +165,68 @@ def compute_rrf_fusion(
     return results
 
 
+async def _expand_owned(query, vector, base, session_id, user_id, limit):
+    """Bound graph work to the nearest 2,048 passages in this owner's session."""
+    if not base or await get_pool() is None:
+        return base
+    rows = await fetch(
+        """
+        SELECT c.id AS chunk_id, c.content, c.page_number, c.document_id, d.filename,
+               c.heading, c.chunk_index, 1 - (e.embedding <=> $1::vector) AS dense_score
+        FROM embeddings e
+        JOIN chunks c ON c.id = e.chunk_id
+        JOIN documents d ON d.id = c.document_id
+        JOIN sessions s ON s.session_id = d.session_id
+        WHERE d.session_id = $2 AND s.user_id = $3
+        ORDER BY e.embedding <=> $1::vector, c.id LIMIT 2048
+        """, vector, session_id, user_id,
+    )
+    ids = [str(r["chunk_id"]) for r in rows]
+    positions = {key: i for i, key in enumerate(ids)}
+    if any(item.chunk_id not in positions for item in base):
+        return base
+    titles = [r["heading"] or (r["filename"].removesuffix(".pdf") if r["chunk_index"] == 0 else "")
+              for r in rows]
+    links, mentions = await asyncio.to_thread(title_graph, titles, [r["content"] for r in rows])
+    order = [positions[item.chunk_id] for item in base]
+    chosen, pivot = expansion(order, mentions(query), links)
+    if pivot is not None:
+        # Weighted sum of cosine similarities from the frozen adaptive experiment.
+        second = await fetch(
+            """
+            WITH owned AS MATERIALIZED (
+                SELECT e.chunk_id, e.embedding
+                FROM embeddings e JOIN chunks c ON c.id = e.chunk_id
+                JOIN documents d ON d.id = c.document_id
+                JOIN sessions s ON s.session_id = d.session_id
+                WHERE d.session_id = $2 AND s.user_id = $3 AND e.chunk_id = ANY($5::uuid[])
+            )
+            SELECT a.chunk_id FROM owned a CROSS JOIN owned pivot
+            WHERE pivot.chunk_id = $4
+            ORDER BY 0.72 * (a.embedding <=> $1::vector)
+                   + 0.28 * (a.embedding <=> pivot.embedding), a.chunk_id LIMIT $6
+            """, vector, session_id, user_id, rows[pivot]["chunk_id"], [r["chunk_id"] for r in rows], limit,
+        )
+        chosen = interleave(chosen, [positions[str(r["chunk_id"])] for r in second], limit)
+    by_id = {item.chunk_id: item for item in base}
+    result = []
+    for i in chosen:
+        row = rows[i]
+        item = by_id.get(ids[i])
+        if item is None:
+            item = SearchResultItem(
+                chunk_id=ids[i], document_id=str(row["document_id"]), filename=row["filename"],
+                page_number=row["page_number"], score=0, dense_score=row["dense_score"], content=row["content"],
+            )
+        item._linked_ids = {ids[j] for j in links[i]}
+        result.append(item)
+    return result
+
+
 async def retrieve_candidates(
     query: str, session_id: str, settings: Settings, candidate_k: int, *, user_id: str,
     dense_weight: Optional[float] = None, sparse_weight: Optional[float] = None,
-    rrf_k: Optional[int] = None, dense_pool_size: int = 0,
+    rrf_k: Optional[int] = None, dense_pool_size: int = 0, multi_hop: bool = False,
 ) -> List[SearchResultItem]:
     """One owner-scoped retrieval path shared by search and chat."""
     model = await get_model_async(settings)
@@ -177,12 +236,15 @@ async def retrieve_candidates(
         _dense_search(query_vector, session_id, candidate_k, user_id=user_id),
         _sparse_search(query, session_id, candidate_k, user_id=user_id),
     )
-    return compute_rrf_fusion(
+    base = compute_rrf_fusion(
         dense, sparse, k=rrf_k if rrf_k is not None else settings.rrf_k,
         dense_weight=dense_weight if dense_weight is not None else settings.dense_weight,
         sparse_weight=sparse_weight if sparse_weight is not None else settings.sparse_weight,
         top_k=candidate_k, dense_pool_size=dense_pool_size,
     )
+    if multi_hop:
+        return await _expand_owned(query, query_vector, base, session_id, user_id, candidate_k)
+    return base
 
 
 async def _semantic_duplicate_pairs(chunk_ids, session_id: str, user_id: str):
