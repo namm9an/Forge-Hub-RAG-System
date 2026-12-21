@@ -1,33 +1,22 @@
 "use client";
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, ChatMessage, DocumentInfo } from '../lib/api';
 import { ChatInterface } from '../components/ChatInterface';
 import { FileUpload } from '../components/FileUpload';
 import { DocumentList } from '../components/DocumentList';
 
-function useSessionId() {
-  const [sessionId, setSessionId] = useState<string | null>(null);
-  useEffect(() => {
-    const existing = localStorage.getItem('chat_session_id');
-    if (existing) setSessionId(existing);
-    else {
-      const id = crypto.randomUUID();
-      localStorage.setItem('chat_session_id', id);
-      setSessionId(id);
-    }
-  }, []);
-  return sessionId;
-}
-
 export default function HomePage() {
-  const sessionId = useSessionId();
+  const session = useRef<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [busy, setBusy] = useState(false);
   const [docs, setDocs] = useState<DocumentInfo[]>([]);
 
   useEffect(() => {
-    if (!sessionId) return;
+    const existing = localStorage.getItem('chat_session_id');
+    const sessionId = existing || crypto.randomUUID();
+    if (!existing) localStorage.setItem('chat_session_id', sessionId);
+    session.current = sessionId;
     (async () => {
       try {
         const h = await api.history(sessionId, 50);
@@ -46,9 +35,10 @@ export default function HomePage() {
         console.error(e);
       }
     })();
-  }, [sessionId]);
+  }, []);
 
   async function handleSend(text: string) {
+    const sessionId = session.current;
     if (!sessionId) return;
     const q = text;
     setMessages((prev) => [...prev, { role: 'user', content: q }]);
@@ -75,6 +65,7 @@ export default function HomePage() {
   }
 
   async function handleUpload(files: FileList) {
+    const sessionId = session.current;
     if (!sessionId) return;
     await api.uploadDocuments(Array.from(files), sessionId);
     api.generateEmbeddings().catch(() => {});
@@ -84,7 +75,7 @@ export default function HomePage() {
 
   async function handleDeleteDoc(id: string) {
     await api.deleteDocument(id);
-    const d = await api.listDocuments(sessionId || undefined);
+    const d = await api.listDocuments(session.current || undefined);
     setDocs(d.documents);
   }
 

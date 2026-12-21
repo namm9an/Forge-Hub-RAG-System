@@ -1,0 +1,392 @@
+@import url('https://api.fontshare.com/v2/css?f[]=melodrama@500&display=swap');
+@font-face {
+  font-family: Nunito;
+  src: url(/forge-hub/nunito.woff2);
+  font-display: swap;
+}
+.workspace {
+  --paper: #eae7dc;
+  --ink: #24201c;
+  --coral: #e85a4f;
+  --rule: 1px solid #24201c38;
+  background: var(--paper);
+  color: var(--ink);
+  font:
+    16px/1.55 Nunito,
+    sans-serif;
+  min-height: 100svh;
+  overflow-wrap: anywhere;
+}
+.workspace * {
+  box-sizing: border-box;
+}
+.workspace :is(h1, h2, h3, p, ul, blockquote) {
+  margin: 0;
+}
+.workspace h1,
+.workspace .wordmark {
+  font:
+    500 clamp(48px, 5.5vw, 90px) / 1.04 Melodrama,
+    serif;
+  letter-spacing: -0.026em;
+}
+.workspace h2,
+.workspace h3 {
+  font-size: 19px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.workspace :is(input, textarea, button) {
+  color: inherit;
+  font: inherit;
+  background: transparent;
+  border: none;
+  padding: 0;
+}
+.workspace button,
+.workspace .wordmark {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+.workspace button {
+  font-size: 15px;
+}
+.workspace button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.workspace :focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+}
+.workspace button:hover:enabled {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.workspace .solid,
+.workspace .addPdf {
+  border-radius: 5px;
+  padding: 0 20px;
+}
+.workspace .solid {
+  color: var(--paper);
+  background: var(--ink);
+}
+.workspace .solid:hover:enabled,
+.workspace .addPdf:hover:enabled {
+  background: var(--coral);
+  color: var(--ink);
+  text-decoration: none;
+}
+.workspace header {
+  height: 78px;
+  display: flex;
+  gap: 28px;
+  padding: 0 3vw;
+  align-items: center;
+  border-bottom: var(--rule);
+}
+.workspace .wordmark {
+  font-size: 32px;
+  margin-right: auto;
+  color: inherit;
+  text-decoration: none;
+}
+.workspace .entry {
+  width: min(1120px, 86%);
+  margin: auto;
+  min-height: calc(100svh - 78px);
+  display: grid;
+  grid-template-columns: 1.4fr 1fr;
+  align-items: center;
+  gap: 8vw;
+  padding: 70px 0;
+}
+.workspace .entry h1 {
+  margin: 24px 0 14px;
+  font-size: clamp(55px, 6.6vw, 100px);
+}
+.workspace .entry > div p {
+  max-width: 36ch;
+  font-size: 20px;
+}
+.workspace .entry form {
+  border-top: 2px solid var(--ink);
+  padding-top: 26px;
+}
+.workspace .entry input {
+  display: block;
+  width: 100%;
+  border: 1px solid #24201c88;
+  border-radius: 5px;
+  padding: 12px;
+  margin-top: 12px;
+}
+.workspace .entry .solid {
+  margin-top: 24px;
+}
+.workspace .entry svg {
+  stroke: var(--coral);
+}
+.workspace .desk {
+  display: grid;
+  grid-template-columns: clamp(224px, 20vw, 256px) minmax(0, 1fr) clamp(304px, 25vw, 376px);
+  height: calc(100dvh - 78px);
+  min-height: 360px;
+}
+.workspace :is(aside, dialog) {
+  padding: 28px 24px;
+  overflow: auto;
+}
+.workspace .leftRail {
+  border-right: var(--rule);
+}
+.workspace .rightRail {
+  border-left: var(--rule);
+  outline-offset: -4px;
+}
+.workspace .railTitle {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  height: 44px;
+  margin-bottom: 16px;
+}
+.workspace .railTitle span,
+.workspace small {
+  font-size: 14px;
+  display: block;
+}
+.workspace .addPdf {
+  border: 1px solid currentColor;
+  width: 100%;
+}
+.workspace .note {
+  font-size: 15px;
+  max-width: 45ch;
+  margin-top: 12px;
+  opacity: 0.82;
+}
+.workspace ul {
+  padding: 0;
+  margin-top: 28px;
+}
+.workspace li {
+  display: flex;
+  align-items: baseline;
+  padding: 16px 0;
+  gap: 8px;
+  border-top: var(--rule);
+  font-size: 15px;
+}
+.workspace li svg {
+  flex-shrink: 0;
+  align-self: center;
+}
+.workspace li button {
+  margin-left: auto;
+  min-width: 30px;
+}
+.workspace li small {
+  opacity: 0.72;
+}
+.workspace .reading {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+.workspace .turns {
+  flex: 1;
+  overflow: auto;
+  padding: 32px 3vw;
+  overscroll-behavior: contain;
+}
+.workspace .empty {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 18px;
+  max-width: 68ch;
+  margin: auto;
+}
+.workspace article {
+  max-width: 68ch;
+  margin: 0 auto 42px;
+}
+.workspace article h2 {
+  font:
+    500 clamp(30px, 2.6vw, 42px) / 1.14 Melodrama,
+    serif;
+  letter-spacing: -0.018em;
+  margin-bottom: 18px;
+}
+.workspace article small {
+  margin-bottom: 12px;
+}
+.workspace article p,
+.workspace blockquote {
+  white-space: pre-wrap;
+  line-height: 1.65;
+}
+.workspace .reference {
+  font-size: 15px;
+  min-height: 28px;
+  padding: 0 6px;
+  border-bottom: 2px solid var(--coral);
+}
+.workspace .reference[aria-pressed='true'] {
+  background: var(--ink);
+  color: var(--paper);
+}
+.workspace .under {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.workspace .compose {
+  padding: 0 3vw max(28px, env(safe-area-inset-bottom));
+  position: relative;
+}
+.workspace .compose label,
+.workspace [role='status'] {
+  display: block;
+  font-size: 14px;
+  margin-bottom: 8px;
+}
+.workspace .compose [role='status']:empty {
+  margin: 0;
+}
+.workspace .box {
+  border: 1px solid #24201c88;
+  border-radius: 8px;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 10px;
+}
+.workspace .box:focus-within {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 1px var(--ink);
+}
+.workspace .box button {
+  min-width: 44px;
+  padding: 0 10px;
+  flex: none;
+}
+.workspace textarea {
+  min-width: 0;
+  flex: 1;
+  min-height: 44px;
+  max-height: 160px;
+  padding: 10px;
+  resize: none;
+  outline: none;
+  line-height: 24px;
+}
+.workspace .jump {
+  position: absolute;
+  bottom: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--paper);
+  border: var(--rule);
+  padding: 0 12px;
+  border-radius: 6px;
+}
+.workspace [role='alert'] {
+  border-left: 3px solid var(--coral);
+  padding-left: 12px;
+  margin: 12px 0;
+}
+.workspace .sourceLabel {
+  display: block;
+  font-size: 14px;
+  margin-bottom: 16px;
+}
+.workspace .excerpt small {
+  margin-top: 4px;
+}
+.workspace blockquote {
+  margin-top: 24px;
+  padding-left: 16px;
+  border-left: 3px solid var(--coral);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .workspace .excerpt {
+    animation: readSource 0.16s ease-out;
+  }
+  @keyframes readSource {
+    from {
+      opacity: 0.65;
+    }
+  }
+}
+.workspace .smallOnly {
+  display: none;
+}
+.workspace dialog {
+  width: min(100%, 420px);
+  height: 100dvh;
+  max-height: none;
+  max-width: none;
+  margin: 0 0 0 auto;
+  background: var(--paper);
+  color: var(--ink);
+  border: none;
+}
+.workspace dialog::backdrop {
+  background: #24201c59;
+}
+.workspace .dismiss {
+  float: right;
+  margin-left: 14px;
+}
+@media (max-width: 1179px) {
+  .workspace .desk {
+    display: flex;
+  }
+  .workspace .reading {
+    flex: 1;
+  }
+  .workspace aside {
+    display: none;
+  }
+  .workspace .smallOnly {
+    display: inline-flex;
+  }
+}
+@media (max-width: 760px) {
+  .workspace .entry {
+    grid-template-columns: 1fr;
+    align-content: center;
+    gap: 48px;
+  }
+  .workspace header {
+    gap: 10px;
+    height: 68px;
+  }
+  .workspace .wordmark {
+    font-size: 0;
+    gap: 0;
+  }
+  .workspace header button {
+    font-size: 13px;
+  }
+  .workspace .desk {
+    height: calc(100dvh - 68px);
+  }
+  .workspace .compose,
+  .workspace .turns {
+    padding-inline: 18px;
+  }
+  .workspace .empty h1 {
+    font-size: 42px;
+  }
+}
