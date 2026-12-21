@@ -1,28 +1,23 @@
 # Forge Hub RAG System
 
-Forge Hub answers questions over PDFs with page-level citations. It combines BGE-M3 embeddings in pgvector with PostgreSQL full-text search, reranks candidates with BGE reranker v2-m3, and streams answers or refuses when the evidence is insufficient.
+Forge Hub answers questions over PDFs with page-level citations. It combines BGE-M3 embeddings in pgvector with PostgreSQL full-text search, reranks candidates with Qwen3-Reranker-0.6B, and streams answers or refuses when the evidence is insufficient.
 
-[![Python](https://img.shields.io/badge/Python-3.12%2B-blue.svg)](https://python.org)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.111%2B-009688.svg)](https://fastapi.tiangolo.com)
+[![Python](https://img.shields.io/badge/Python-3.15.3-blue.svg)](https://python.org)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.168.3%2B-009688.svg)](https://fastapi.tiangolo.com)
 [![Next.js](https://img.shields.io/badge/Next.js-14-black.svg)](https://nextjs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.5-blue.svg)](https://typescriptlang.org)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16%20%2B%20pgvector-336791.svg)](https://github.com/pgvector/pgvector)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-19%20%2B%20pgvector-336791.svg)](https://github.com/pgvector/pgvector)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 ---
 
 ## Results
 
-We chose **BGE-M3 with hybrid search and BGE reranker v2-m3** after comparing five configurations. It tied for the best evidence recall on CPython and led on the other two PDFs. Evidence Recall@5 measures how much of the required evidence appears in the first five results.
+Forge Hub retrieved all required evidence in the first five passages for **183 of 200 HotpotQA questions (91.5%)**, up from 171/200 on the same subset. The retriever found the required evidence somewhere in the candidate pool for 194 questions. Eleven of those lost a required passage during ranking or selection.
 
-| Technical questions | MPNet + FlashRank | BGE-M3 + BGE reranker |
-|---|---:|---:|
-| CPython documentation (130) | 83.46% | **88.85%** |
-| RFC 9111 and NIST SP 330 (33) | 69.70% | **81.82%** |
+The selected BGE-M3 and Qwen3 pair also recovered complete evidence for **53 of 56** questions in a separate model comparison. These scores measure retrieval. Generated answers can still misstate an otherwise correctly cited fact.
 
-Adding technical search terms improved retrieval for both wordings of a question from **54 to 58 of 70 pairs**. In a separate five-PDF check, chat retrieved the expected passages for **8/8 direct** and **6/8 reworded** questions and refused **5/5 unsupported** questions.
-
-These development checks measure retrieval and refusals. See the [model comparison, generation checks and limitations](results/RAG_RESULTS.md) for the full results.
+[Six findings and trade-offs](results/RESULTS.md) · [Evaluation methodology](methodology/METHODOLOGY.md)
 
 ## Architecture Overview
 
@@ -34,8 +29,8 @@ flowchart TD
         PDF["Technical Document (PDF)"] --> Parser["Layout & Text Extractor (pdfplumber / pypdf)"]
         Parser --> Chunker["Token-Aware Recursive Chunker\n(Max 350 tokens, 50 overlap, sentence boundaries)"]
         Chunker --> Embedder["BGE-M3 (1,024-dim normalized)"]
-        Chunker --> DB_Text[("PostgreSQL 16\nGIN Index on content_tsv")]
-        Embedder --> DB_Vector[("PostgreSQL 16 + pgvector\nHNSW Index (m=16, ef_c=64)")]
+        Chunker --> DB_Text[("PostgreSQL 19\nGIN Index on content_tsv")]
+        Embedder --> DB_Vector[("PostgreSQL 19 + pgvector\nHNSW Index (m=16, ef_c=64)")]
     end
 
     subgraph Stage1 ["2. Stage-1 Parallel Hybrid Retrieval"]
@@ -48,15 +43,17 @@ flowchart TD
     subgraph Stage2 ["3. Stage-2 Neural Reranking & Evidence Gating"]
         RRF --> Candidates["Up to 20 candidates: top 10 fused + top 10 dense, deduplicated"]
         Dense --> Candidates
-        Candidates --> Rerank["BGE reranker v2-m3\nQuery-Chunk Token Cross-Attention"]
-        Rerank --> Gate{"Evidence Confidence Gate\n(Dense + Sparse + FlashRank Scores)"}
+        Candidates --> Links["Explicit title links and one optional bridge lookup"]
+        Links --> Rerank["Qwen3-Reranker-0.6B\nQuery and passage relevance"]
+        Rerank --> Joint["Deduplication and joint evidence selection"]
+        Joint --> Gate{"Evidence Confidence Gate\n(Dense + Sparse + Qwen3 Scores)"}
         Gate -->|Unanswerable / Out-of-Domain| Refusal["Calibrated Refusal:\n'Context insufficient to answer'"]
         Gate -->|Confidence Met| Pruner["Bounded Context Packing\nPreserve whole admitted evidence"]
     end
 
     subgraph Generation ["4. Attributed Generation & Streaming"]
         Pruner --> Context["Admitted Context + Exact Citations\n[Doc: file, Page: no, Chunk: id]"]
-        Context --> LLM["Groq generation, with Gemini fallback when configured"]
+        Context --> LLM["Configured generation provider or cited excerpts"]
         LLM --> Stream["SSE Token Stream (/api/chat/stream)"]
         Refusal --> Stream
     end
@@ -69,15 +66,16 @@ flowchart TD
 - **PostgreSQL and pgvector** keep document ownership, text, and vectors in one database. An upload can roll back all three together.
 - **Hybrid search** finds exact identifiers and paraphrases. Reciprocal rank fusion combines result positions because keyword and vector scores use different scales.
 - **350-token chunks** with up to 50 tokens of overlap leave room within the 384-token encoder input limit.
-- **BGE reranking** scores up to 20 candidates. FlashRank still supplies the scores used by the refusal checks and can take over ranking if BGE scoring fails.
+- **Multi-hop chat** uses unambiguous title references within the nearest 2,048 passages in the current PostgreSQL session. A missing target can trigger one extra vector search. For five-result questions, a linked source at ranks 6–12 can fill the last slot if no link is already present. Explicit document comparisons retain document diversity. Set `MULTI_HOP=false` for the baseline.
+- **Qwen3 reranking** orders the candidate pool (20 by default). Expanded terms can change the order. Evidence checks score the original search text and require support in the passage. A failed reranker makes the service unavailable.
 
 ### Reworded questions and conflicting sources
 
-For some technical phrases, Forge Hub adds related terms to BGE search and ranking. For example, a question asking for values from largest to smallest also searches for descending order. The original question stays intact for keyword search, evidence checks and the answer. Quoted searches and explicit operators bypass expansion.
+For some technical phrases, Forge Hub adds related terms to dense search and reranking. For example, a question asking for values from largest to smallest also searches for descending order. The original question stays intact for keyword search, evidence checks and the answer. Quoted searches and explicit operators bypass expansion.
 
 If two documents in the same session give different values for the same policy, chat can quote both passages and mark confidence as `AMBIGUOUS`. The comparison handles selected durations, dates, credit amounts, percentages written in words and simple opposing scientific claims. It treats equivalent durations such as 14 days and two weeks as equal. A comparison question can also surface an explicit alternative explanation without asserting that either paper is wrong.
 
-Both response modes use the same citations and save them in chat history. These checks operate on retrieved passages. Missing evidence, different names for a subject, tables and implicit disagreements can escape detection. The absence of a warning does not establish agreement.
+Both response modes check citation identity and explicit storage amounts. Before saving a completed turn, the server checks that the session and referenced documents still exist. A concurrent deletion can interrupt a stream after some tokens have been displayed. These checks operate on retrieved passages. Missing evidence, different names for a subject, tables and implicit disagreements can escape detection. The absence of a warning does not establish agreement.
 
 ### Upgrading an existing index
 
@@ -106,12 +104,13 @@ Forge-Hub-RAG-System/
 │       ├── components/              # Modular UI components (Chat, Upload, Sources)
 │       └── package.json
 ├── scripts/
-│   ├── bootstrap.sql                # PostgreSQL 16 schema, HNSW & GIN DDL
+│   ├── bootstrap.sql                # PostgreSQL 19 schema, HNSW & GIN DDL
 │   └── validate_db.sql              # Database verification script
 ├── tests/
 │   └── backend/                     # Unit, integration and retrieval regression tests
-├── results/                         # Evaluation methods and measured results
-├── docker-compose.yml               # PostgreSQL 16 + pgvector container definition
+├── methodology/                     # Evaluation design, metrics and limitations
+├── results/                         # Six findings and measured trade-offs
+├── docker-compose.yml               # PostgreSQL 19 + pgvector container definition
 ├── package.json                     # npm workspace commands
 └── README.md
 ```
@@ -143,15 +142,15 @@ backup and migration procedure in the [database setup guide](scripts/DB_SETUP.md
 
 ```bash
 cd apps/backend
-python3.12 -m venv .venv
-
-# On Linux/macOS:
+# On Linux/macOS with Python 3.15.3
+python3.15 -m venv .venv
 source .venv/bin/activate
-# On Windows:
-.venv\Scripts\activate
+# On Windows with uv
+uv venv --python 3.15.3 --seed .venv
+.\.venv\Scripts\Activate.ps1
 
-# On the verified Windows/Python 3.12 platform:
-pip install -r requirements.win-py312.lock
+# On the target Windows/Python 3.15.3 platform:
+python -m pip install -r requirements.win-py315.lock
 # Other platforms resolve requirements.txt and run the same verification gates.
 python -m app.migrate --apply
 uvicorn app.main:create_app --factory --reload --port 8000
@@ -160,6 +159,8 @@ uvicorn app.main:create_app --factory --reload --port 8000
 * Interactive Documentation: `http://localhost:8000/docs`
 
 ### 4. Launch the frontend prototype
+
+The separate [frontend-forgehub branch](https://github.com/namm9an/Forge-Hub-RAG-System/tree/frontend-forgehub) contains the newer desktop checkpoint. The commands below refer to this branch’s prototype.
 
 Run these commands from the repository root in a separate terminal.
 
@@ -203,7 +204,7 @@ Set `FORGE_HUB_TEST_DATABASE_URL` to a disposable loopback `forge_hub_test` Post
 python -m pytest -q -c apps/backend/pyproject.toml tests/backend --run-postgres --run-protocol
 ```
 
-The protocol tests start a temporary loopback server. Neural retrieval tests use locally cached BGE and FlashRank weights. Run with `-rs` to see skipped checks. Synthetic PDFs are created in memory. No benchmark downloads or private labels are required.
+The protocol tests start a temporary loopback server. Neural retrieval tests use cached BGE-M3 and Qwen3-Reranker-0.6B weights. Run with `-rs` to see skipped checks. Synthetic PDFs are created in memory. No benchmark downloads or private labels are required.
 
 ---
 

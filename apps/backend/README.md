@@ -1,19 +1,29 @@
 # Forge Hub backend
 
-Frontend work is deferred. Existing clients must adopt the authenticated API contract before integration.
+Clients must use the authenticated API contract. The desktop workspace is maintained on the separate frontend-forgehub branch.
 
-Use Python 3.12. The verified Windows dependency set is `requirements.win-py312.lock`;
-`requirements.txt` contains supported bounds for resolution on other platforms.
+Use Python 3.15.3. The Windows x64 lock was verified with the local PostgreSQL integration suite.
+The earlier Python locks describe rollback environments for the previous code.
+Other platforms resolve `requirements.txt` and run the backend tests.
 
 ```powershell
-# From apps/backend, using a Python 3.12 environment:
-python -m pip install -r requirements.win-py312.lock
+# From apps/backend on Windows
+uv venv --python 3.15.3 .venv
+uv pip sync --python .venv\Scripts\python.exe requirements.win-py315.lock
+uv pip check --python .venv\Scripts\python.exe
+.\.venv\Scripts\Activate.ps1
+```
+
+An existing Python 3.15.3 virtual environment with pip can use this command instead.
+
+```powershell
+python -m pip install -r requirements.win-py315.lock
 ```
 
 Configure private environment values from the root `.env.example`. PostgreSQL and the trusted
 RS256 issuer, audience and RSA public PEM are required. Never use a private signing key as the
 verification key. Select `LLM_PROVIDER=groq` with `GROQ_API_KEY`, or configure Gemini or local Ollama directly.
-An optional Gemini key enables fallback when Groq fails before generation emits content.
+With a Gemini key, eligible Groq errors before the first token can trigger one Gemini attempt. Without that key, a Groq HTTP 502, 503 or 504 can trigger one retry within the original deadline. Quota rejections are never retried on Groq. An interrupted stream cannot switch providers after output starts.
 The chosen account/login provider, MFA/recovery and key-rotation integration remain separate open gates.
 
 Schema upgrades use reviewed migration credentials, with an operator backup/rollback plan:
@@ -50,12 +60,15 @@ shared-cache behavior and ingress fairness require checks on the actual deployed
 From the repository root, run `python -m pytest -q -c apps/backend/pyproject.toml tests/backend`
 for the offline suite. To run PostgreSQL checks, set `FORGE_HUB_TEST_DATABASE_URL` to a disposable
 loopback `forge_hub_test` database with pgvector, then add `--run-postgres`.
-See the [evaluation results](../../results/RAG_RESULTS.md) for the RAG benchmarks.
+See the [evaluation results](../../results/RESULTS.md) for the RAG benchmarks.
 
 ## Embedding hardware
 
-BGE-M3 and BGE reranker v2-m3 select devices automatically. FlashRank handles
-refusal scoring and fallback ranking. See [model selection and upgrades](../../scripts/DB_SETUP.md#model-selection-and-upgrades)
+BGE-M3 and Qwen3-Reranker-0.6B select devices automatically. Qwen scores both passages and sentence windows. Set `HF_HUB_CACHE` before launching Python for a custom model cache. Set `MULTI_HOP=false` to disable title expansion and joint selection for chat.
+
+On Windows the backend loads model weights sequentially to limit peak I/O pressure. Set `HF_DEACTIVATE_ASYNC_LOAD=0` in the process environment to opt into parallel loading.
+
+A failed inference returns HTTP 503. The service has no fallback ranking model. See [model selection and upgrades](../../scripts/DB_SETUP.md#model-selection-and-upgrades)
 before using a 768-dimensional MPNet database. Set `EMBEDDING_DEVICE=cpu` or
 `EMBEDDING_DEVICE=cuda` to pin it. CUDA requires a CUDA-enabled PyTorch runtime. On a
 four-core local machine, `EMBEDDING_CPU_THREADS=4` with `EMBEDDING_WORKERS=1`
