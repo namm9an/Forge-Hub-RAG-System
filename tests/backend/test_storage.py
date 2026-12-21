@@ -1,15 +1,16 @@
 """Storage regressions use isolated memory; PostgreSQL semantics have separate tests."""
 
-from datetime import datetime, timedelta, timezone
 import asyncio
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
 import asyncpg
+import numpy as np
 import pytest
-from fastapi import HTTPException
-
 from app import db, sessions
+from app.db import SCHEMA_SQL, _memory_store, execute, fetchval
+from fastapi import HTTPException
 
 
 @pytest.mark.asyncio
@@ -157,3 +158,61 @@ async def test_concurrent_memory_transactions_work_across_independent_test_loops
 def test_runtime_and_bootstrap_schema_are_the_same():
     bootstrap = Path(__file__).resolve().parents[2] / "scripts/bootstrap.sql"
     assert db.SCHEMA_SQL.strip() == bootstrap.read_text(encoding="utf-8").strip()
+
+
+def test_bootstrap_defines_vector_index_and_session_cascade():
+    from pathlib import Path
+    bootstrap_file = Path(__file__).resolve().parents[2] / "scripts/bootstrap.sql"
+    bootstrap_sql = bootstrap_file.read_text(encoding="utf-8")
+
+    assert "USING hnsw (embedding vector_cosine_ops) WITH (m = 16, ef_construction = 64)" in bootstrap_sql
+    assert "REFERENCES sessions(session_id) ON DELETE CASCADE" in bootstrap_sql
+
+
+def test_runtime_defines_vector_index_and_session_cascade():
+    # Always verify in app/db.py SCHEMA_SQL
+    assert "USING hnsw (embedding vector_cosine_ops) WITH (m = 16, ef_construction = 64)" in SCHEMA_SQL
+    assert "session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE" in SCHEMA_SQL
+
+
+@pytest.mark.asyncio
+async def test_db_memory_store_session_cascading_deletion():
+    """Verify session cascading deletion cleans up all related documents, chunks, and chat history."""
+    _memory_store.reset()
+
+    sid = "cascade_test_session"
+    await execute("INSERT INTO SESSIONS (session_id, user_id) VALUES ($1, $2)", sid, "contract-user")
+
+    doc_id = await fetchval(
+        "INSERT INTO DOCUMENTS (session_id, filename, file_size, total_pages) VALUES ($1, $2, $3, $4) RETURNING id",
+        sid, "test.pdf", 500, 1
+    )
+
+    chunk_id = await fetchval(
+        "INSERT INTO CHUNKS (document_id, chunk_index, content, content_hash, page_number, token_count) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+        doc_id, 0, "Test chunk content", "hash123", 1, 4
+    )
+
+    emb = np.zeros(1024, dtype=np.float32)
+    await execute("INSERT INTO EMBEDDINGS (chunk_id, embedding, model_version) VALUES ($1, $2, $3)", chunk_id, emb, "test")
+
+    await execute(
+        "INSERT INTO CHAT_HISTORY (session_id, user_message, assistant_message, source_documents, processing_time_ms) VALUES ($1, $2, $3, $4, $5)",
+        sid, "hello", "hi", "[]", 10
+    )
+
+    assert sid in _memory_store.sessions
+    assert doc_id in _memory_store.documents
+    assert chunk_id in _memory_store.chunks
+    assert chunk_id in _memory_store.embeddings
+    assert len([h for h in _memory_store.chat_history if h["session_id"] == sid]) == 1
+
+    # Delete session
+    await execute("DELETE FROM SESSIONS WHERE session_id = $1", sid)
+
+    # Everything must cascade away
+    assert sid not in _memory_store.sessions
+    assert doc_id not in _memory_store.documents
+    assert chunk_id not in _memory_store.chunks
+    assert chunk_id not in _memory_store.embeddings
+    assert len([h for h in _memory_store.chat_history if h["session_id"] == sid]) == 0
