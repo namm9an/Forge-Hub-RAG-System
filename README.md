@@ -4,8 +4,8 @@ Forge Hub answers questions over PDFs with page-level citations. It combines pgv
 
 [![Python](https://img.shields.io/badge/Python-3.12%2B-blue.svg)](https://python.org)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.111%2B-009688.svg)](https://fastapi.tiangolo.com)
-[![Next.js](https://img.shields.io/badge/Next.js-14-black.svg)](https://nextjs.org)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.5-blue.svg)](https://typescriptlang.org)
+[![Next.js](https://img.shields.io/badge/Next.js-16-black.svg)](https://nextjs.org)
+[![TypeScript](https://img.shields.io/badge/TypeScript-7.1-blue.svg)](https://typescriptlang.org)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16%20%2B%20pgvector-336791.svg)](https://github.com/pgvector/pgvector)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
@@ -105,7 +105,7 @@ Forge-Hub-RAG-System/
 │   │   │   └── schemas.py           # Pydantic v2 domain models
 │   │   ├── requirements.txt         # Supported backend dependency bounds + platform lock
 │   │   └── pyproject.toml           # Pytest & tool configurations
-│   └── frontend/                    # Next.js 14 App Router UI
+│   └── frontend/                    # Next.js 16 App Router UI
 │       ├── app/                     # React Server Components & client views
 │       ├── components/              # Modular UI components (Chat, Upload, Sources)
 │       └── package.json
@@ -164,12 +164,15 @@ uvicorn app.main:create_app --factory --reload --port 8000
 * API Root: `http://localhost:8000`
 * Interactive Documentation: `http://localhost:8000/docs`
 
-### 4. Launch the frontend prototype
+### 4. Launch the frontend
 
-Run these commands from the repository root in a separate terminal.
+Use Node.js 26.15.1 LTS and npm 12.2.3 from the repository root. This frontend uses React 19, Next.js 16 and Tailwind CSS 4. The API and database setup depends on the backend branch you run alongside this frontend.
 
 ```bash
 npm ci
+npm test
+npm run lint
+npm run typecheck --workspace @advanced-rag/frontend
 npm run dev --workspace @advanced-rag/frontend
 ```
 * Frontend Interface: `http://localhost:3000`
