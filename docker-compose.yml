@@ -2,7 +2,7 @@
 
 services:
   postgres:
-    image: pgvector/pgvector@sha256:484e838076e04939d27d3e176e91c86eea96236126023be8d3059761122e579f
+    image: pgvector/pgvector:1.0.0-pg19-trixie@sha256:982950097fbc56a7e66f3e2a064d767c7421bd58cf879d9ea1e4be403e2bb837
     container_name: forge_hub_postgres
     restart: unless-stopped
     environment:
@@ -12,7 +12,8 @@ services:
     ports:
       - "127.0.0.1:5432:5432"
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      # PostgreSQL 19 uses a versioned PGDATA below this mount. Never reuse a 16 volume.
+      - pgdata19:/var/lib/postgresql
       - ./scripts/bootstrap.sql:/docker-entrypoint-initdb.d/01_bootstrap.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres -d forge_hub"]
@@ -21,5 +22,5 @@ services:
       retries: 5
 
 volumes:
-  pgdata:
+  pgdata19:
     driver: local

@@ -1,8 +1,25 @@
 # Database setup
 
-Use PostgreSQL 16 with `pgvector` and `pgcrypto`, Python 3.12 with the backend dependencies, and
+Use PostgreSQL 19 with `pgvector` 1.0.0 and `pgcrypto`, Python 3.15.3 with the backend dependencies, and
 `psql` for permission provisioning and the database smoke check. See the [backend setup](../apps/backend/README.md)
 for the dependency lock and model readiness requirements.
+
+## Existing PostgreSQL 16 installations
+
+The Compose default now creates a separate `pgdata19` volume. An existing `pgdata` volume stays
+on disk. Starting the new service without a restore will show an empty workspace. Do not mount a 16
+data directory in the 19 container or remove the old volume.
+
+1. Stop writes and use the previous Compose definition to dump the old database with `pg_dump -Fc`.
+   Back up roles separately. Keep both backups private and verify a restore before switching.
+2. In a separate PostgreSQL 19 instance with pgvector installed, create an empty database and restore
+   with `pg_restore --exit-on-error`. The Compose bootstrap already creates tables in `forge_hub`,
+   so restore to a different empty database to avoid conflicts. Provision the required owners first.
+3. Run the migrations below against the restored database. Check owner isolation, document and vector
+   counts, embedding dimensions, and a known search. Point the application at the restored database
+   only after verification. Do not mix 768-dimensional and 1,024-dimensional indexes.
+4. For rollback before resuming writes, restore the earlier Compose definition and connection settings
+   and start the old 16 volume. After writes resume, reconcile new data before any rollback.
 
 ## Apply migrations
 
@@ -31,14 +48,14 @@ before retrying. Reverting a successfully applied data migration requires the re
 
 Fresh Compose databases and the migrator default to a 1,024-dimensional index for
 `EMBEDDING_MODEL=BAAI/bge-m3`. The default ranking model is
-`RERANKER_MODEL=BAAI/bge-reranker-v2-m3`. Existing environment variables override these defaults.
+`RERANKER_MODEL=Qwen/Qwen3-Reranker-0.6B`. Existing environment variables override these defaults.
 
 For an existing 768-dimensional MPNet database, set the following values for both
-the migrator and API before upgrading the code to preserve the previous pipeline.
+the migrator and API before upgrading the code to retain the existing encoder.
 
 ```dotenv
 EMBEDDING_MODEL=sentence-transformers/all-mpnet-base-v2
-RERANKER_MODEL=ms-marco-TinyBERT-L-2-v2
+RERANKER_MODEL=Qwen/Qwen3-Reranker-0.6B
 ```
 
 To switch to BGE, keep the old database intact. Point the migrator and API at a
@@ -49,13 +66,13 @@ original database. To roll back, restore the previous connection and model
 settings together and restart the API. Startup rejects a mismatched vector width.
 
 For a fresh MPNet installation, run the migrator on an empty database without
-the Compose bootstrap. The reranker can be selected independently of the encoder.
+the Compose bootstrap. The optional previous scorer is selected explicitly with `RERANKER_MODEL=BAAI/bge-reranker-v2-m3`. Changing only the reranker preserves the index.
 
 The dense evidence threshold defaults to 0.55 for BGE-M3 and 0.35 for MPNet.
 Set `SIMILARITY_THRESHOLD` to override it. An explicit chat request `threshold`
-takes precedence. FlashRank still scores evidence for refusal checks and takes
-over ordering if the BGE scorer fails. Look for `ranking_backend` in retrieval
-logs to verify the active scorer. Restart after correcting a BGE load error.
+takes precedence. The selected reranker scores evidence for refusal checks.
+Inference failures return HTTP 503. Look for `ranking_backend` in retrieval
+logs to verify the active scorer. Restart after correcting a model load error.
 The default `auto` device uses the CPU when available CUDA memory is low.
 Pin `EMBEDDING_DEVICE` and `RERANKER_DEVICE` independently to `cpu` or `cuda`
 when benchmarking. Verify quality and memory use on the target hardware.
