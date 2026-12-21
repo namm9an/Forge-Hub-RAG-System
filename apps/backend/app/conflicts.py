@@ -13,7 +13,7 @@ _CLAIM = re.compile(
 )
 _FILLER = set("a an the of for to in on is what which how long many much do does are can i my".split())
 _SCOPE = re.compile(r"\b(?:(?:plan|tier|pass|version|region|section) [\w.-]+|(?:19|20)\d\d)\b")
-_DIRECTION = re.compile(r"([\w][\w -]{0,80}) (increases?|decreases?) ([\w][\w -]{0,80})\.?")
+_DIRECTION = re.compile(r"([\w][\w -]{0,80}) (increase[ds]?|decrease[ds]?|raise[ds]?|lower(?:ed|s)?|reduce[ds]?) ([\w][\w -]{0,80})\.?")
 _POLARITY = re.compile(
     r"([\w][\w -]{0,80}?) (is|are|was|were|can)(?: (not))? "
     r"((?:associated with|correlated with|effective|significant|reproducible|predictable|be predicted|be reproduced)\b[\w -]{0,80})\.?"
@@ -33,20 +33,36 @@ def asks_to_compare_documents(question: str) -> bool:
     return bool(_COMPARE.search(question) and re.search(r"\b(?:papers|studies|documents|reports|pdfs)\b", question, re.I))
 
 
+_RETENTION_CLAIM = re.compile(
+    r"(?:the )?([\w][\w /'-]{0,85}?) (?:keeps?|retains?|stores?) "
+    r"([\w][\w /'-]{0,85}?) for ([a-z]+|\d{1,12}(?:\.\d{1,8})?) (weeks?|days?|hours?)\.?"
+)
+_QUALIFIER = re.compile(r"\b(?:not|never|may|might|could|can|should|must|if|unless|except|typically|usually)\b")
+_QUANTITY = re.compile(
+    r"(?<!\w)[+-]?\d+(?:[.,]\d+)*\s*(?:%|(?:[kmgt]?i?b|[kmgt]?bytes?|ms|seconds?|minutes?|hours?|"
+    r"days?|weeks?|months?|years?|credits?|percent|requests?|tokens?|jobs?|users?|cores?|dollars?)\b)", re.I,
+)
+
+
 def _claim(sentence):
     text = " ".join(sentence.casefold().split())
     direction = _DIRECTION.fullmatch(text)
-    if direction and not re.search(r"\b(?:not|never|may|might|could|if|whether|no|can|does|did)\b", text):
+    if direction and not re.search(r"\b(?:not|never|may|might|could|if|whether|no|can|does|did|unless|possibly|sometimes)\b", text):
         subject, verb, outcome = direction.groups()
-        return (f"{subject} {outcome}", ("direction", subject)), verb.startswith("increase")
+        return (f"{subject} {outcome}", ("direction", subject)), verb.startswith(("increase", "raise"))
     polarity = _POLARITY.fullmatch(text.replace(" cannot ", " can not "))
     if polarity and not re.search(r"\b(?:if|whether|no|never|unless|only)\b", text):
         subject, verb, negated, predicate = polarity.groups()
         return (f"{subject} {predicate}", (verb, subject)), bool(negated)
     match = _CLAIM.fullmatch(text)
-    if not match:
-        return None
-    subject, stamp, number, unit = match.groups()
+    if match:
+        subject, stamp, number, unit = match.groups()
+    else:
+        retention = _RETENTION_CLAIM.fullmatch(text)
+        if not retention or _QUALIFIER.search(text):
+            return None
+        owner, resource, number, unit = retention.groups()
+        subject, stamp = f"{owner} retention of {resource}", None
     if stamp:
         try:
             return (subject, "date"), date.fromisoformat(stamp)
@@ -67,7 +83,8 @@ def _reading_text(sentence: str) -> str:
 
 
 def claim_signatures(content: str) -> set:
-    claims = set()
+    # Protect changed quantities even when no typed contradiction can be proved.
+    claims = {("quantity", re.sub(r"\s+", "", m[0].casefold())) for m in _QUANTITY.finditer(content)}
     for sentence in split_into_sentences(content):
         if claim := _claim(sentence):
             claims.add(claim)

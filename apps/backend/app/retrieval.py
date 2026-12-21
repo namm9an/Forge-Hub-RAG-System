@@ -221,18 +221,17 @@ async def deduplicate_ranked_candidates(candidates, *, top_k: int, session_id: s
         text = " ".join(content.casefold().split())
         words = re.findall(r"\w+", text)
         shingles = {tuple(words[start:start + 5]) for start in range(len(words) - 4)}
-        doc = item.get("document_id") if isinstance(item, dict) else item.document_id
         values = claim_signatures(content)
         if any(
             (text and text == other_text)
-            or ((doc == other_doc or values == other_values) and (
+            or (values == other_values and (
                 frozenset((chunk_id, other_id)) in semantic_pairs
                 or (shingles and other_shingles and len(shingles & other_shingles) / len(shingles | other_shingles) >= 0.8)
             ))
-            for _, other_id, other_text, other_shingles, other_doc, other_values in kept
+            for _, other_id, other_text, other_shingles, other_values in kept
         ):
             continue
-        kept.append((item, chunk_id, text, shingles, doc, values))
+        kept.append((item, chunk_id, text, shingles, values))
         if len(kept) == top_k:
             break
     return [row[0] for row in kept]
