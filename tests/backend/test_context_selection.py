@@ -135,6 +135,30 @@ async def test_context_selection_checks_each_parent_and_preserves_independently_
 
 
 
+@pytest.mark.asyncio
+async def test_adjacent_reference_keeps_requested_field_only_in_same_document():
+    from app import chat
+
+    lead = candidate("The archive uses tier A7.", "lead")
+    limit = candidate("Tier A7 sets a transfer limit of 80 MB.", "limit").model_copy(
+        update={"page_number": 2, "dense_score": 0.2, "rerank_score": 0.1})
+    other = limit.model_copy(update={"chunk_id": "other", "document_id": "other"})
+    wrong = limit.model_copy(update={"chunk_id": "wrong", "content": "Tier A8 sets a transfer limit of 99 MB."})
+    query = "Which tier applies to the archive and what is the transfer limit?"
+    rows = await chat._focus_candidates(query, [lead, limit, other, wrong], get_settings(), None, None)
+    assert [row["chunk_id"] for row in rows] == ["lead", "limit"]
+
+
+def test_requested_section_must_be_unique_and_stop_before_the_next_heading():
+    from app.chat import _requested_section
+
+    parent = {"content": "See section 2.1.\n2.1. Headers\nSend both headers.\n2.10. Storage\nOther rule."}
+    assert _requested_section("Explain section 2.1", [parent])["content"] == "2.1. Headers\nSend both headers."
+    assert _requested_section("Explain section 2.1", [parent, parent]) is None
+    assert _requested_section("Explain section 2.2", [parent]) is None
+    assert _requested_section("What are the rules?", [parent]) is None
+
+
 def test_admitted_semantic_evidence_survives_lexical_tautology():
     answer = "Raft chooses the primary replica by collecting a majority of votes."
     text = answer + " This document explains how a leader is selected."

@@ -398,6 +398,56 @@ async def _rank_parent_candidates(reranker, settings, *, query, candidates, top_
     return [item for layer in layers for item in layer][:top_k]
 
 
+_SECTION_REQUEST = re.compile(r"\bsection\s+(\d+(?:\.\d+)+)\b", re.I)
+_NUMBERED_HEADING = re.compile(r"(?m)^[ \t]*(\d+(?:\.\d+)+)\.?[ \t]+\S")
+
+
+def _requested_section(question, parents):
+    """Keep a uniquely identified section in a retrieved chunk, excluding neighboring sections."""
+    request = _SECTION_REQUEST.search(question)
+    if not request:
+        return None
+    found = None
+    for item in parents:
+        text = item["content"]
+        headings = list(_NUMBERED_HEADING.finditer(text))
+        for i, heading in enumerate(headings):
+            if heading[1] != request[1]:
+                continue
+            if found is not None:
+                return None
+            end = headings[i + 1].start() if i + 1 < len(headings) else len(text)
+            found = dict(item, content=text[heading.start():end].strip())
+    return found
+
+
+_REFERENCE = re.compile(r"\b[A-Z]{1,8}-?\d{1,8}\b")
+
+
+def _adjacent_support(question, focused, parents):
+    """Resolve explicit identifiers across adjacent pages within the retrieved set."""
+    words = re.findall(r"\b[a-z]{3,}\b", question.casefold())
+    fields = {f"{a} {b}" for a, b in zip(words, words[1:]) if a not in {"and", "what", "the", "which"}}
+    admitted = {item.get("chunk_id") for item in focused}
+    for item in parents:
+        if not item.get("chunk_id") or item["chunk_id"] in admitted or not item.get("document_id") or not item.get("page_number"):
+            continue
+        for lead in focused:
+            if lead.get("document_id") != item["document_id"] or not lead.get("page_number"):
+                continue
+            if abs(item["page_number"] - lead["page_number"]) != 1:
+                continue
+            shared = set(_REFERENCE.findall(lead["content"])) & set(_REFERENCE.findall(item["content"]))
+            # A field must occur alongside the reference or in the next sentence.
+            parts = split_into_sentences(item["content"])
+            spans = [" ".join(parts[i:i + 2]) for i, part in enumerate(parts)
+                     if shared.intersection(_REFERENCE.findall(part))]
+            match = next((span for span in spans if any(f in span.casefold() for f in fields)), None)
+            if match:
+                yield dict(item, content=match)
+                break
+
+
 async def _focus_candidates(query, candidates, settings, reranker, threshold, *, question=None):
     """Use independently supported sentence windows or the original supported chunk."""
     parents = [dict(c) if isinstance(c, dict) else c.model_dump() for c in candidates]
@@ -430,6 +480,11 @@ async def _focus_candidates(query, candidates, settings, reranker, threshold, *,
             original, content=" ".join(part for index, part in enumerate(sentences[parent]) if index in indexes),
             rerank_score=max(window["rerank_score"] for window in spans),
         ))
+    if threshold is None and focused:
+        requested = _requested_section(question or query, parents)
+        if requested and all(item.get("chunk_id") != requested.get("chunk_id") for item in focused):
+            focused.append(requested)
+        focused += list(_adjacent_support(question or query, focused, parents))
     return focused
 
 
