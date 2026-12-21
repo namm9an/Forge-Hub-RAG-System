@@ -50,6 +50,10 @@ _LENGTH = re.compile(
     rf"{_AMOUNT}(?:mm|cm|km|(?:kilo)?met(?:er|re)s?|inch(?:es)?|foot|feet|yards?)\b", re.I,
 )
 _RETENTION = re.compile(r"\b(?:retain\w*|retention|keep\w*|kept|stored?|storing|expir\w*|ttl)\b", re.I)
+_RETENTION_FIELD = re.compile(
+    r"^(?:which|what(?: is)?) (?:the )?(?:retention (?:period|duration)|time to live|ttl) "
+    r"(?:applies to|for|of) (?:the )?([\w -]+)\??$", re.I,
+)
 _QUESTION_FILLER = frozenset(
     "a an and are can could do does have in is it its may of on should the their them they to was we were will would".split()
 )
@@ -183,6 +187,17 @@ def _corroborates_question(question: str, excerpt: str) -> bool:
         if family and not re.search(rf"\b{re.escape(family)}\b", excerpt, re.I):
             return False
         return bool(_PARAMETER_RANGE.search(excerpt))
+
+    retention_field = _RETENTION_FIELD.fullmatch(question)
+    if retention_field:
+        resource = _terms(retention_field[1]) - _QUESTION_FILLER
+        return bool(resource) and any(
+            resource <= _terms(sentence)
+            and _RETENTION.search(sentence)
+            and _DURATION.search(sentence)
+            and not _UNCERTAIN.search(sentence)
+            for sentence in split_into_sentences(excerpt)
+        )
 
     choice = _CHOICE.match(question)
     if choice and MEASUREMENT.match(question, choice.end()) and LOW_VARIATION.search(question):

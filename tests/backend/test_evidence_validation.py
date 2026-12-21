@@ -290,3 +290,22 @@ def test_claim_comparison_does_not_merge_question_topics():
     a = Source(id="a", document_id="a", content="Transit time is 7 days.")
     b = Source(id="b", document_id="b", content="Transit time is 5 days.")
     assert not conflicting_claims("What is the transit insurance fee?", [a, b])
+
+@pytest.mark.parametrize("question", [
+    "Which retention period applies to access logs?",
+    "What is the retention period for access logs?",
+    "What is the TTL of access logs?",
+])
+@pytest.mark.parametrize("text,supported", [
+    ("Access logs expire after thirty days.", True),
+    ("The system keeps access logs for 90 days.", True),
+    ("Access logs are retained indefinitely.", True),
+    ("Billing logs expire after thirty days.", False),
+    ("Access logs are retained. Snapshots expire after a week.", False),
+    ("Access logs are reviewed every 30 days.", False),
+    ("Access logs do not expire after thirty days.", False),
+    ("The retention period for access logs is unspecified.", False),
+])
+def test_retention_paraphrases_require_a_duration_for_the_requested_resource(question, text, supported):
+    row = {"content": text, "dense_score": 0.98, "rerank_score": 0.99}
+    assert EvidenceEvaluator().evaluate(question, [row])[1] is not supported
