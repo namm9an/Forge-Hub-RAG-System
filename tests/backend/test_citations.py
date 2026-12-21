@@ -93,3 +93,19 @@ def test_valid_citation_cannot_hide_a_second_mismatched_reference(other):
     answer = "First [Doc: manual.pdf, Page: 1, Chunk: first] and second "
     assert valid_answer_citations(answer + "[Doc: manual.pdf, Page: 2, Chunk: second]", sources)
     assert not valid_answer_citations(answer + other, sources)
+
+@pytest.mark.parametrize("claim", ["420 MiB", "420 kibibytes", "520 MB", "420 GB"])
+def test_citation_cannot_validate_a_changed_storage_quantity(claim):
+    from app.chat import CitationBuffer, ProviderOutputError, valid_answer_citations
+
+    first = Source(id="a", filename="limits.pdf", page_number=1, content="The limit is 420 megabytes.")
+    other = Source(id="b", filename="other.pdf", page_number=2, content=f"The limit is {claim}.")
+    sources = [first, other]
+    tag = " [Doc: limits.pdf, Page: 1, Chunk: a]"
+    assert valid_answer_citations("The limit is 420 MB." + tag, sources)
+    answer = f"The limit is {claim}." + tag
+    assert not valid_answer_citations(answer, sources)
+    stream = CitationBuffer(sources, 2048)
+    with pytest.raises(ProviderOutputError):
+        stream.feed(answer)
+        stream.finish()
