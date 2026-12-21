@@ -546,3 +546,44 @@ async def test_chat_stream_sse_and_chunked_formats(contract_user):
         assert resp_sse.headers.get("x-accel-buffering") == "no"
         assert "data: " in resp_sse.text
         assert "data: [DONE]" in resp_sse.text
+
+@pytest.mark.parametrize("status,expected_calls", [(502, 2), (503, 2), (504, 2), (429, 1), (401, 1)])
+async def test_groq_retries_only_temporary_gateway_errors_before_output(monkeypatch, status, expected_calls):
+    from app import chat
+    from app.config import Settings
+
+    calls = []
+    async def provider(settings, messages, url, key, model, deadline):
+        calls.append(deadline)
+        if len(calls) == 1:
+            raise chat.ProviderHTTPError(status)
+        yield "recovered"
+
+    monkeypatch.setattr(chat, "_stream_provider_tokens", provider)
+    cfg = Settings(llm_provider="groq", groq_api_key="synthetic")
+    if expected_calls == 2:
+        assert [token async for token in chat._provider_tokens(cfg, [])] == ["recovered"]
+        assert calls[0] == calls[1]
+    else:
+        with pytest.raises(chat.ProviderHTTPError):
+            _ = [token async for token in chat._provider_tokens(cfg, [])]
+    assert len(calls) == expected_calls
+
+
+async def test_transient_failure_after_first_token_is_never_retried(monkeypatch):
+    from app import chat
+    from app.config import Settings
+
+    calls = []
+    async def provider(*args):
+        calls.append(True)
+        yield "partial"
+        raise chat.ProviderHTTPError(503)
+
+    monkeypatch.setattr(chat, "_stream_provider_tokens", provider)
+    cfg = Settings(llm_provider="groq", groq_api_key="synthetic")
+    tokens = chat._provider_tokens(cfg, [])
+    assert await anext(tokens) == "partial"
+    with pytest.raises(chat.ProviderHTTPError):
+        await anext(tokens)
+    assert len(calls) == 1

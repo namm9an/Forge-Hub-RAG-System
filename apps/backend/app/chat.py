@@ -345,12 +345,15 @@ async def _provider_tokens(settings: Settings, messages: List[dict]) -> AsyncGen
         gemini_key = settings.gemini_api_key.get_secret_value() if settings.gemini_api_key else None
         if gemini_key:
             targets.append((GEMINI_BASE_URL, gemini_key, GEMINI_FALLBACK_MODEL))
+        else:
+            targets.append(targets[0])
 
     budget = settings.provider_timeout_seconds
     deadline = perf_counter() + budget
     for i, (url, key, model) in enumerate(targets):
         has_backup = i + 1 < len(targets)
-        attempt_deadline = deadline - budget / 2 if has_backup else deadline
+        retry_primary = has_backup and targets[i + 1] == targets[i]
+        attempt_deadline = deadline - budget / 2 if has_backup and not retry_primary else deadline
         emitted = False
         try:
             async with aclosing(_stream_provider_tokens(settings, messages, url, key, model, attempt_deadline)) as tokens:
@@ -365,8 +368,17 @@ async def _provider_tokens(settings: Settings, messages: List[dict]) -> AsyncGen
                     emitted = True
                     yield token
         except (httpx.TransportError, TimeoutError, ProviderHTTPError) as error:
+            status = getattr(error, "status_code", None)
+            logger.warning("Generation attempt failed (provider={}, status={}, error={}, partial={})",
+                           model, status, type(error).__name__, emitted)
             if emitted or not has_backup:
                 raise
+            if retry_primary:
+                # Preserve the request deadline. Never replay a partial response or a quota rejection.
+                if status not in {502, 503, 504} or deadline - perf_counter() <= 0.25:
+                    raise
+                await asyncio.sleep(0.25)
+                continue
             if isinstance(error, ProviderHTTPError) and error.status_code != 429 and error.status_code < 500:
                 raise
             logger.warning("Groq unavailable ({}); trying Gemini once.", type(error).__name__)
