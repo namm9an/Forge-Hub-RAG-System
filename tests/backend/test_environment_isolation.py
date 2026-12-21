@@ -1,7 +1,4 @@
-"""Harness guarantees; deterministic substitutes verify contracts, not RAG quality."""
-
-import sys
-from types import SimpleNamespace
+"""Tests stay isolated from real credentials, networks and mutable state."""
 
 import numpy as np
 import pytest
@@ -99,20 +96,6 @@ def test_contract_encoder_is_deterministic_without_loading_a_model(monkeypatch):
     np.testing.assert_allclose(np.linalg.norm(first, axis=1), 1.0)
 
 
-def test_fallback_reranking_does_not_initialize_flashrank(monkeypatch):
-    from app.gating import CrossEncoderReranker
-
-    attempts = []
-
-    def forbidden_ranker(*args, **kwargs):
-        attempts.append(True)
-        raise AssertionError("Offline contract tests must not initialize FlashRank")
-
-    monkeypatch.setitem(sys.modules, "flashrank", SimpleNamespace(Ranker=forbidden_ranker))
-    candidates = [{"content": "Synthetic contract evidence.", "dense_score": 0.8, "sparse_score": 0.2}]
-    result = CrossEncoderReranker().rerank("contract evidence", candidates)
-    assert result[0]["rerank_score"] is not None
-    assert not attempts
 def test_stdlib_control_socketpair_is_allowed_without_permitting_other_connections():
     import socket
     first, second = socket.socketpair()

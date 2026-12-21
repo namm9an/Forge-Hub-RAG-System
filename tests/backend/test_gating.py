@@ -1,22 +1,23 @@
 """Offline gating/streaming contracts; provider and model quality need separate evaluation."""
 
-import pytest
 import numpy as np
-from httpx import AsyncClient, ASGITransport
+import pytest
 from app import app
 from app.db import _memory_store, execute, fetchval
-from app.schemas import SearchResultItem, ConfidenceLevel
 from app.gating import (
-    EvidenceEvaluator,
-    prune_chunk_sentences,
-    score_sentence_relevance,
     REFUSAL_MESSAGE,
+    EvidenceEvaluator,
+    split_into_sentences,
 )
+from app.schemas import ConfidenceLevel, SearchResultItem
+from httpx import ASGITransport, AsyncClient
+
+from tests.backend.retrieval_fixture import score_sentence_relevance
 
 
-def test_sentence_level_noise_pruner():
+def test_offline_relevance_scoring_distinguishes_evidence_from_trivia():
     """
-    Verify Rule D-2: Sentence-Level Noise Pruner.
+    Exercise the offline lexical scorer against a mixed passage.
     Filters out irrelevant noise sentences while preserving high-relevance sentences.
     """
     chunk_text = (
@@ -26,16 +27,9 @@ def test_sentence_level_noise_pruner():
     )
     query = "How does write-ahead logging WAL provide transaction durability?"
 
-    pruned_text, orig_cnt, ret_cnt = prune_chunk_sentences(chunk_text, query, min_sentence_relevance=0.10)
-
-    # 3 sentences originally
-    assert orig_cnt == 3
-    # The historical trivia sentence about Berkeley 1986 should be pruned
-    assert "UC Berkeley starting in 1986" not in pruned_text
-    # The relevant sentences about WAL and durability must be retained
-    assert "write-ahead logging" in pruned_text
-    assert "durability" in pruned_text
-    assert ret_cnt < orig_cnt
+    sentences = split_into_sentences(chunk_text)
+    assert len(sentences) == 3
+    assert [score_sentence_relevance(text, query) >= 0.10 for text in sentences] == [True, False, True]
 
 
 def test_evidence_evaluator_refusal_on_low_confidence():
@@ -114,7 +108,7 @@ def test_evidence_evaluator_empty_candidates():
 
 
 @pytest.mark.asyncio
-async def test_chat_endpoint_refusal_gate_integration():
+async def test_chat_endpoint_refusal_gate_integration(contract_user):
     """
     Verify Rule D-1 end-to-end: Out-of-domain query against ingested documents returns
     the calibrated refusal message without hallucinating.
@@ -170,7 +164,7 @@ async def test_chat_endpoint_refusal_gate_integration():
 
 
 @pytest.mark.asyncio
-async def test_chat_stream_delivers_tokens():
+async def test_chat_stream_delivers_tokens(contract_user):
     """
     Verify Rule D-4: Streaming delivery returns tokens via SSE or chunked transfer.
     """
@@ -215,3 +209,47 @@ async def test_chat_stream_delivers_tokens():
         assert len(content) > 0
         # Verify citation in streamed output (Rule D-3)
         assert "[Doc: cloud_architecture.pdf" in content or "Kubernetes" in content
+
+
+def test_evidence_evaluator_with_rerank_score():
+    """A reranking score contributes to the evidence decision."""
+    evaluator = EvidenceEvaluator(default_threshold=0.35)
+
+    c = SearchResultItem(
+        chunk_id="c_high",
+        document_id="d1",
+        filename="distributed.pdf",
+        page_number=1,
+        score=0.04,
+        dense_score=0.60,
+        sparse_score=0.30,
+        rerank_score=0.75,
+        content="Raft algorithm guarantees state machine replication across distributed servers.",
+    )
+
+    conf, refuse, _ = evaluator.evaluate(query="Explain Raft state machine replication", candidates=[c])
+    assert conf == ConfidenceLevel.HIGH
+    assert refuse is False
+
+
+def test_evidence_evaluator_prevents_false_refusal_on_high_rerank():
+    """Verify high neural rerank score prevents false refusal even when lexical term match is zero."""
+    evaluator = EvidenceEvaluator(default_threshold=0.35)
+
+    # Paraphrased candidate with zero exact lexical token overlap with query
+    c = SearchResultItem(
+        chunk_id="c_para",
+        document_id="d1",
+        filename="distributed.pdf",
+        page_number=1,
+        score=0.02,
+        dense_score=0.48,   # below 0.50
+        sparse_score=0.0,   # zero sparse overlap
+        rerank_score=0.72,  # high neural cross-encoder confidence
+        content="Primary node coordination ensures replica convergence across cluster machines.",
+    )
+
+    # Query uses different words but semantic reranker identified it
+    conf, refuse, _ = evaluator.evaluate(query="How does leader election synchronize servers?", candidates=[c])
+    assert refuse is False
+    assert conf != ConfidenceLevel.LOW

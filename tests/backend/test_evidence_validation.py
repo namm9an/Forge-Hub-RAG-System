@@ -86,24 +86,14 @@ def test_nonfinite_evidence_cannot_be_admitted(field):
     assert refusal is True
 
 
-@pytest.mark.parametrize("output", [[{"id": "0", "score": float("nan")}], [], [{"id": "0", "score": 1.1}]])
-def test_invalid_neural_outputs_are_never_labeled_flashrank(output, monkeypatch):
-    from app.gating import CrossEncoderReranker
-    class BrokenRanker:
-        def rerank(self, request): return output
-    ranker = CrossEncoderReranker()
-    monkeypatch.setattr(ranker, "_get_ranker", lambda: BrokenRanker())
-    result = ranker.rerank("network", [{"content": "network routing", "dense_score": 0.4, "sparse_score": 0.0}])
-    assert ranker.backend == "heuristic"
-    assert all(math.isfinite(item["rerank_score"]) for item in result)
-
-
-def test_neural_only_mode_rejects_missing_inference_before_returning_candidates(monkeypatch):
-    from app.gating import CrossEncoderReranker, NeuralRerankUnavailable
-    ranker = CrossEncoderReranker()
-    monkeypatch.setattr(ranker, "_get_ranker", lambda: None)
+@pytest.mark.parametrize("output", [[float("nan")], [], [float("inf")], [1., 2.]])
+def test_invalid_neural_outputs_fail_closed(output, monkeypatch):
+    from app.gating import get_reranker, NeuralRerankUnavailable
+    ranker = get_reranker()
+    monkeypatch.setattr(ranker, "_scores", lambda *args: output)
     with pytest.raises(NeuralRerankUnavailable):
-        ranker.rerank("network", [{"content": "network routing"}], require_neural=True)
+        ranker.rerank("network", [{"content": "network routing"}])
+    assert ranker.backend == "unavailable"
 
 
 @pytest.mark.parametrize("question, text, supported", [

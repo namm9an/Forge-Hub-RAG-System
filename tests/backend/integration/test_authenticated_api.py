@@ -1,16 +1,10 @@
 """Real RSA verification + HTTP contracts + PostgreSQL, with deterministic model vectors."""
-import asyncio
-from contextlib import asynccontextmanager
-import time
 
 import httpx
-import jwt
 import pytest
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
-
 from app import app, db
 from app.config import Settings, get_settings
+
 from tests.backend.pdf_fixture import make_pdf
 
 pytestmark = [pytest.mark.postgres, pytest.mark.asyncio]

@@ -158,22 +158,25 @@ class ContractEncoder:
 
 
 @pytest.fixture(autouse=True)
-def isolated_backend(monkeypatch, request):
+def isolated_backend(monkeypatch):
     from app import app, db, embeddings, gating
     from app.config import get_settings
 
     get_settings.cache_clear()
     db._memory_store.reset()
     app.dependency_overrides.clear()
-    # Original API contract tests predate authentication; security tests use real tokens or explicit local overrides.
-    if request.path.name in {"test_gating.py", "test_retrieval.py", "test_upgrades.py"}:
-        from app.auth import Principal, require_user
-        app.dependency_overrides[require_user] = lambda: Principal(user_id="contract-user")
     monkeypatch.setattr(db, "_pool", None)
     monkeypatch.setattr(db, "_use_memory_fallback", True)
     monkeypatch.setattr(embeddings, "_model", ContractEncoder())
     monkeypatch.setattr(gating, "_global_reranker", None)
-    monkeypatch.setattr(gating.CrossEncoderReranker, "_get_ranker", lambda self: None)
+    from tests.backend.retrieval_fixture import score_sentence_relevance
+
+    # Keep contract tests offline. Model integration tests explicitly restore real inference.
+    def scores(self, query, texts):
+        return [10 * score_sentence_relevance(text, query) - 4 for text in texts]
+
+    monkeypatch.setattr(gating.BGEReranker, "_scores", scores)
+    monkeypatch.setattr(gating.QwenReranker, "_scores", scores)
     yield
     db._memory_store.reset()
     app.dependency_overrides.clear()
@@ -218,3 +221,47 @@ async def postgres_connection(request):
                 await transaction.rollback()
         finally:
             await connection.close()
+
+
+@pytest.fixture
+def contract_user(isolated_backend):
+    """Authenticate only requests testing downstream behavior with a synthetic owner."""
+    from app import app
+    from app.auth import Principal, require_user
+
+    app.dependency_overrides[require_user] = lambda: Principal(user_id="contract-user")
+
+
+@pytest.fixture
+def authenticated_database(monkeypatch, postgres_connection):
+    import asyncio
+    import time
+    from contextlib import asynccontextmanager
+
+    import jwt
+    from app import app, db
+    from app.config import Settings, get_settings
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    class RollbackPool:
+        # One rollback-owned connection serializes SQL in this fixture, never a load-test stand-in.
+        def __init__(self):
+            self.lock = asyncio.Lock()
+
+        @asynccontextmanager
+        async def acquire(self):
+            async with self.lock:
+                yield postgres_connection
+
+    monkeypatch.setattr(db, "_pool", RollbackPool())
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    public = key.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode()
+    settings = Settings(auth_public_key=public, auth_issuer="forge-test-issuer", auth_audience="forge-test-api")
+    app.dependency_overrides[get_settings] = lambda: settings
+    def credentials(subject):
+        now = int(time.time())
+        token = jwt.encode(dict(sub=subject, iss=settings.auth_issuer, aud=settings.auth_audience,
+                                iat=now, exp=now+300), key, algorithm="RS256")
+        return {"Authorization": "Bearer " + token}
+    return credentials, postgres_connection

@@ -371,8 +371,6 @@ async def _perform_hybrid_retrieval(query: str, session_id: str, top_k: int, set
 
 
 async def _rerank_for_chat(reranker, settings, **kwargs):
-    if settings.environment == "production":
-        kwargs["require_neural"] = True
     try:
         return await run_reranking(reranker.rerank, **kwargs)
     except NeuralRerankUnavailable as error:
@@ -402,8 +400,6 @@ async def _rank_parent_candidates(reranker, settings, *, query, candidates, top_
 
 async def _focus_candidates(query, candidates, settings, reranker, threshold, *, question=None):
     """Use independently supported sentence windows or the original supported chunk."""
-    # Window admission still uses FlashRank's score scale.
-    reranker = getattr(reranker, "gate_reranker", reranker)
     parents = [dict(c) if isinstance(c, dict) else c.model_dump() for c in candidates]
     sentences = [split_into_sentences(c["content"]) for c in parents]
     windows = []

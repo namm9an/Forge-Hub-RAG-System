@@ -7,6 +7,7 @@ from pathlib import Path
 
 BGE_ENCODER = "BAAI/bge-m3"
 BGE_REVISION = "5617a9f61b028005a4858fdac845db406aefb181"
+QWEN_RERANKER = "Qwen/Qwen3-Reranker-0.6B"
 BGE_RERANKER = "BAAI/bge-reranker-v2-m3"
 
 
@@ -63,7 +64,7 @@ class Settings(BaseSettings):
     chunk_size_tokens: int = Field(default=350, ge=8, le=350, description="Total model tokens including special tokens")
     chunk_overlap_tokens: int = Field(default=50, ge=0, description="Chunk overlap in tokens")
     pdf_x_tolerance: float = Field(default=1.5, gt=0, le=10, description="PDF prose glyph spacing in points")
-    reranker_model: str = Field(default=BGE_RERANKER, description="FlashRank name or BAAI/bge-reranker-v2-m3")
+    reranker_model: Literal["BAAI/bge-reranker-v2-m3", "Qwen/Qwen3-Reranker-0.6B"] = QWEN_RERANKER
     reranker_device: Literal["auto", "cpu", "cuda"] = "auto"
     reranker_max_length: int = Field(default=512, ge=64, le=512)
     reranker_candidate_pool: int = Field(default=20, ge=5, le=150)

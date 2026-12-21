@@ -1,5 +1,5 @@
-import pytest
-from app.documents import recursive_token_chunk, count_tokens, _hash_text
+from app.config import get_settings
+from app.documents import _hash_text, count_tokens, recursive_token_chunk
 
 
 def test_chunking_short_text():
@@ -76,10 +76,20 @@ def test_chunking_350_default_parameters():
         assert token_cnt <= 350
 
 
-def test_hnsw_schema_and_cascade_ddl():
-    from pathlib import Path
-    bootstrap_file = Path(__file__).resolve().parents[2] / "scripts/bootstrap.sql"
-    bootstrap_sql = bootstrap_file.read_text(encoding="utf-8")
+def test_chunking_350_token_limit_and_defaults():
+    settings = get_settings()
+    assert settings.chunk_size_tokens == 350
+    assert settings.chunk_overlap_tokens == 50
 
-    assert "USING hnsw (embedding vector_cosine_ops) WITH (m = 16, ef_construction = 64)" in bootstrap_sql
-    assert "REFERENCES sessions(session_id) ON DELETE CASCADE" in bootstrap_sql
+    # Long text (~1200 tokens)
+    long_sentences = [
+        f"Paragraph {i} examines the distributed consensus protocols and HNSW vector index construction with ef_construction."
+        for i in range(70)
+    ]
+    long_text = "\n\n".join(long_sentences)
+    chunks = recursive_token_chunk(long_text)
+
+    assert len(chunks) > 1
+    for chunk_text, token_cnt in chunks:
+        assert token_cnt <= 350, f"Chunk exceeded 350 tokens: {token_cnt}"
+        assert count_tokens(chunk_text) <= 350

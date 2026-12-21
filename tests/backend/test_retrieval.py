@@ -1,14 +1,12 @@
 """Offline retrieval contracts, not semantic-model or PostgreSQL index quality."""
 
-import pytest
 import numpy as np
-from httpx import AsyncClient, ASGITransport
-from app import app
-from app import retrieval
-from app.db import _memory_store, execute, fetchval
-from app.retrieval import compute_rrf_fusion, _dense_search, _sparse_search
-from app.schemas import HybridSearchRequest
+import pytest
+from app import app, retrieval
 from app.config import get_settings
+from app.db import _memory_store, execute, fetchval
+from app.retrieval import _sparse_search, compute_rrf_fusion
+from httpx import ASGITransport, AsyncClient
 
 
 def test_rrf_score_calculation_isolated():
@@ -128,7 +126,7 @@ async def test_chat_pool_preserves_dense_hits_without_duplicate_ids(monkeypatch)
 
 
 @pytest.mark.asyncio
-async def test_hybrid_search_end_to_end_and_attribution():
+async def test_hybrid_search_end_to_end_and_attribution(contract_user):
     """
     Verify Rule C-4 (parallel execution) and Rule C-5 (attribution metadata).
     Tests full pipeline with isolated session, chunk insertion, and embedding.
@@ -210,7 +208,7 @@ async def test_hybrid_search_end_to_end_and_attribution():
 
 
 @pytest.mark.asyncio
-async def test_session_isolation_in_retrieval():
+async def test_session_isolation_in_retrieval(contract_user):
     """
     Verify Rule B-5: Queries for session A never return chunks from session B.
     """
@@ -258,3 +256,10 @@ async def test_session_isolation_in_retrieval():
         for res in data["results"]:
             assert res["filename"] != "doc_A.pdf"
             assert "Company A" not in res["content"]
+
+
+def test_websearch_to_tsquery_in_retrieval():
+    import inspect
+    source = inspect.getsource(_sparse_search)
+    assert "websearch_to_tsquery" in source
+    assert "plainto_tsquery" not in source

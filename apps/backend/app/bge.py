@@ -1,5 +1,6 @@
-"""BGE parent ranking with separate FlashRank evidence scores."""
+"""Order passages with expanded terms and score support with the original query."""
 import math
+import os
 import re
 import threading
 
@@ -69,6 +70,9 @@ def expand_terms(query: str) -> str:
 def select_device(preference, min_gib):
     import torch
 
+    # Concurrent tensor reads can exhaust Windows I/O resources (error 1450).
+    if os.name == "nt":
+        os.environ.setdefault("HF_DEACTIVATE_ASYNC_LOAD", "1")
     if preference == "cpu":
         return "cpu"
     if torch.cuda.is_available():
@@ -79,21 +83,20 @@ def select_device(preference, min_gib):
     return "cpu"
 
 
+class NeuralRerankUnavailable(RuntimeError):
+    pass
+
+
 class BGEReranker:
     model_name = BGE_RERANKER
+    backend_name = "bge"
 
-    def __init__(self, gate_reranker, device):
-        self.gate_reranker = gate_reranker
-        self.max_length = gate_reranker.max_length
+    def __init__(self, max_length=512, device="auto"):
+        self.max_length = max_length
         self.device = device
         self._model = None
-        self._disabled = False
         self._lock = threading.Lock()
-
-    @property
-    def backend(self):
-        gate = self.gate_reranker.backend
-        return "bge" if gate == "flashrank" and not self._disabled else gate
+        self.backend = "unavailable"
 
     def _scores(self, query, texts):
         import torch
@@ -121,22 +124,32 @@ class BGEReranker:
                 scores.extend(self._model(**inputs).logits.float().flatten().tolist())
         return scores
 
-    def rerank(self, query, candidates, top_k=None, *, require_neural=False):
-        # Keep refusal decisions on their existing scale. BGE logits only determine order.
-        ranked = self.gate_reranker.rerank(query, candidates, require_neural=require_neural)
-        if not ranked or self.gate_reranker.backend != "flashrank":
-            return ranked[:top_k]
+    def rerank(self, query, candidates, top_k=None):
+        if not candidates:
+            return []
+        texts = [c["content"] if isinstance(c, dict) else c.content for c in candidates]
+        expanded = expand_terms(query)
         with self._lock:
-            if not self._disabled:
-                try:
-                    texts = [c["content"] if isinstance(c, dict) else c.content for c in ranked]
-                    scores = self._scores(expand_terms(query), texts)
-                    if len(scores) != len(ranked) or not all(map(math.isfinite, scores)):
-                        raise ValueError("Invalid BGE scores")
-                    ranked = [ranked[i] for i in sorted(range(len(ranked)), key=scores.__getitem__, reverse=True)]
-                except Exception as exc:
-                    # Avoid retrying a large model download or OOM on every request.
-                    self._disabled = True
-                    self._model = None
-                    logger.warning("BGE ranking unavailable ({}), using FlashRank until restart", type(exc).__name__)
-        return ranked[:top_k]
+            try:
+                support = self._scores(query, texts)
+                ranking = support if query == expanded else self._scores(expanded, texts)
+                for scores in (support, ranking):
+                    if len(scores) != len(texts) or not all(map(math.isfinite, scores)):
+                        raise ValueError("Invalid reranker scores")
+            except Exception as exc:
+                self.backend = "unavailable"
+                logger.warning("{} inference failed ({})", self.model_name, type(exc).__name__)
+                raise NeuralRerankUnavailable("Neural reranker is unavailable") from exc
+            self.backend = self.backend_name
+
+        ordered = sorted(range(len(texts)), key=ranking.__getitem__, reverse=True)
+        result = []
+        for index in ordered[:top_k]:
+            # The bounded score preserves the API range. It is not a probability of truth.
+            score = 0.5 + 0.5 * math.tanh(support[index] / 2)
+            item = candidates[index]
+            if isinstance(item, dict):
+                result.append(dict(item, rerank_score=score))
+            else:
+                result.append(item.model_copy(update={"rerank_score": score}))
+        return result

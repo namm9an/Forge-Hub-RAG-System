@@ -8,11 +8,10 @@ from app import app, embeddings, gating
 from app.auth import verify_token
 from app.chat import _perform_hybrid_retrieval, _rank_parent_candidates
 from app.config import get_settings
-from tests.backend.integration.test_authenticated_api import authenticated_database
 from tests.backend.pdf_fixture import make_pdf
 
 pytestmark = [pytest.mark.postgres, pytest.mark.asyncio]
-_original_get_ranker = gating.CrossEncoderReranker._get_ranker
+_original_scores = gating.QwenReranker._scores
 _local_model = None
 
 LEDGER_PAGE = "The cedar ledger retains audit entries for 42 days. Its receipt code is LEDGER-429."
@@ -121,10 +120,7 @@ async def test_same_topic_keeps_tenants_separate(edge_client):
 def neural_settings(monkeypatch, edge_client):
     """Use real cached model weights for ranking assertions."""
     settings = app.dependency_overrides[get_settings]()
-    installed = gating.get_reranker(settings.reranker_model, settings.reranker_max_length)
-    monkeypatch.setattr(gating.CrossEncoderReranker, "_get_ranker", _original_get_ranker)
-    if installed.gate_reranker._get_ranker() is None:
-        pytest.skip("Cached FlashRank required")
+    monkeypatch.setattr(gating.QwenReranker, "_scores", _original_scores)
     return settings
 
 
@@ -141,7 +137,7 @@ async def ranked_five(query, session, settings, headers, *, expected_page=None):
     if expected_page is not None:
         assert expected_page in {row.page_number for row in candidates}, ("retrieval", query)
         assert expected_page in {row.page_number for row in results}, ("ranking", query)
-    assert ranker.backend == "bge"
+    assert ranker.backend == "qwen3"
     assert len(results) == 5
     return results
 
@@ -286,4 +282,4 @@ async def test_bge_comparison_returns_only_the_two_session_documents(edge_client
     assert all(citation_tag(s) in body["answer"] for s in sources)
     assert "14 days" in body["answer"] and "30 days" in body["answer"]
     assert "90 days" not in body["answer"]
-    assert gating.get_reranker(neural_settings.reranker_model, neural_settings.reranker_max_length).backend == "bge"
+    assert gating.get_reranker(neural_settings.reranker_model, neural_settings.reranker_max_length).backend == "qwen3"

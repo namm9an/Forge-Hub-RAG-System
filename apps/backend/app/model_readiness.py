@@ -12,5 +12,5 @@ async def warmup_models(settings):
     await run_reranking(reranker.rerank, query="readiness", candidates=[
         {"content": "Backend readiness verification.", "dense_score": 1.0, "sparse_score": 0.0},
     ])
-    if reranker.backend not in {"flashrank", "bge"}:
+    if reranker.backend != reranker.backend_name:
         raise RuntimeError("Neural reranker is unavailable")

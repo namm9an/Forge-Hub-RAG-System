@@ -82,7 +82,7 @@ def create_app() -> FastAPI:
             if not app.state.models_ready:
                 return JSONResponse({"status": "unavailable"}, status_code=503)
             ranker = get_reranker(settings.reranker_model, settings.reranker_max_length, settings.reranker_device)
-            if ranker.backend not in {"flashrank", "bge"}:
+            if ranker.backend != ranker.backend_name:
                 return JSONResponse({"status": "unavailable"}, status_code=503)
             if settings.environment == "production":
                 await check_runtime_privileges()

@@ -1,10 +1,4 @@
-"""
-Forge Hub RAG System — Evidence Gating & Noise Pruning Engine
-Complies with:
-- Rule D-1: Out-of-Domain Refusal Gate (Evidence Confidence Evaluator)
-- Rule D-2: Sentence-Level Noise Pruner (Context Filtering)
-- Stage 2: Quantized Cross-Encoder Reranking (FlashRank with semantic fallback)
-"""
+"""Evidence acceptance, reranker selection and citation-preserving context packing."""
 
 import json
 import math
@@ -12,8 +6,9 @@ import re
 import threading
 from typing import List, Dict, Any, Tuple, Optional, Union
 from loguru import logger
-from .bge import BGEReranker, LOW_VARIATION, MEASUREMENT, model_range_subject
-from .config import BGE_RERANKER
+from .bge import BGEReranker, NeuralRerankUnavailable, LOW_VARIATION, MEASUREMENT, model_range_subject
+from .config import BGE_RERANKER, QWEN_RERANKER
+from .qwen import QwenReranker
 from .schemas import ConfidenceLevel, SearchResultItem, Source
 
 REFUSAL_MESSAGE = "The provided documents do not contain sufficient context to answer this question."
@@ -146,10 +141,6 @@ def _corroborates_question(question: str, excerpt: str) -> bool:
     return True
 
 
-class NeuralRerankUnavailable(RuntimeError):
-    pass
-
-
 def split_into_sentences(text: str) -> List[str]:
     """
     Splits chunk text into sentences preserving complete sentence integrity.
@@ -162,215 +153,22 @@ def split_into_sentences(text: str) -> List[str]:
     return sentences if sentences else [text.strip()]
 
 
-def score_sentence_relevance(sentence: str, query: str) -> float:
-    """
-    Scores lexical and term coverage between an individual sentence and the query.
-    Computes Jaccard/overlap score weighted by word length and query coverage.
-    """
-    s_tokens = set(re.findall(r"\w+", sentence.lower()))
-    q_tokens = set(re.findall(r"\w+", query.lower()))
-
-    # Remove generic English stop words for sharper discrimination
-    stop_words = {
-        "a", "an", "the", "in", "on", "of", "to", "for", "with", "at", "by", "from",
-        "and", "or", "is", "are", "was", "were", "be", "been", "this", "that", "it",
-        "what", "how", "why", "when", "where", "which", "who", "does", "do", "did"
-    }
-    q_content = q_tokens - stop_words
-    if not q_content:
-        q_content = q_tokens
-
-    if not q_content or not s_tokens:
-        return 0.0
-
-    overlap = q_content.intersection(s_tokens)
-    if not overlap:
-        return 0.0
-
-    # Overlap ratio relative to content query terms
-    coverage = len(overlap) / len(q_content)
-    # Density in sentence
-    density = len(overlap) / len(s_tokens)
-    return round((0.7 * coverage) + (0.3 * density), 4)
-
-
-def prune_chunk_sentences(
-    content: str,
-    query: str,
-    min_sentence_relevance: float = 0.10,
-) -> Tuple[str, int, int]:
-    """
-    Rule D-2: Sentence-Level Noise Pruner.
-    Splits retrieved chunk into sentences, scores relevance against query,
-    and prunes irrelevant sentences to reduce context noise.
-    Returns: (pruned_text, original_count, retained_count)
-    """
-    sentences = split_into_sentences(content)
-    if len(sentences) <= 1:
-        return content, len(sentences), len(sentences)
-
-    scored_sentences = [
-        (s, score_sentence_relevance(s, query))
-        for s in sentences
-    ]
-
-    # Retain sentences meeting threshold
-    retained = [s for s, score in scored_sentences if score >= min_sentence_relevance]
-
-    # An exact-word score cannot choose between semantically paraphrased sentences.
-    if not retained:
-        retained = sentences
-
-    pruned_text = " ".join(retained)
-    return pruned_text, len(sentences), len(retained)
-
-
-class CrossEncoderReranker:
-    """
-    Stage 2 Neural Cross-Encoder Reranker using FlashRank (quantized model)
-    with graceful fallback to high-fidelity semantic scoring when FlashRank
-    package is not installed.
-    Supports both SearchResultItem instances and dictionary representations.
-    """
-    def __init__(self, model_name: str = "ms-marco-TinyBERT-L-2-v2", max_length: int = 512):
-        self.model_name = model_name
-        self.max_length = max_length
-        self._ranker = None
-        self._flashrank_checked = False
-        self._lock = threading.Lock()
-        self.backend = "heuristic"
-
-    def _get_ranker(self):
-        with self._lock:
-            if not self._flashrank_checked:
-                self._flashrank_checked = True
-                try:
-                    from flashrank import Ranker
-                    from flashrank.Config import model_file_map
-                    import onnxruntime as ort
-
-                    ranker = Ranker(model_name=self.model_name, max_length=self.max_length)
-                    if getattr(ranker, "session", None) is not None:
-                        options = ort.SessionOptions()
-                        options.intra_op_num_threads = options.inter_op_num_threads = 1
-                        ranker.session = ort.InferenceSession(
-                            str(ranker.model_dir / model_file_map[self.model_name]), sess_options=options,
-                            providers=ranker.session.get_providers(),
-                        )
-                    self._ranker = ranker
-                    logger.info("Initialized FlashRank cross-encoder with model {}", self.model_name)
-                except Exception as e:
-                    logger.info("FlashRank unavailable ({}); heuristic ranking active.", type(e).__name__)
-            return self._ranker
-
-    def _compute_fallback_score(self, item: Any, query: str) -> float:
-        content = getattr(item, "content", "") if not isinstance(item, dict) else item.get("content", "")
-        raw_dense = getattr(item, "dense_score", None) if not isinstance(item, dict) else item.get("dense_score")
-        raw_sparse = getattr(item, "sparse_score", None) if not isinstance(item, dict) else item.get("sparse_score")
-
-        dense = max(float(raw_dense), 0.0) if raw_dense is not None else 0.0
-        sparse = max(float(raw_sparse), 0.0) if raw_sparse is not None else 0.0
-
-        sentences = split_into_sentences(content)
-        best_sent = max([score_sentence_relevance(s, query) for s in sentences], default=0.0)
-
-        # Composite semantic relevance score
-        return round(0.55 * dense + 0.30 * best_sent + 0.15 * min(sparse, 1.0), 4)
-
-    def rerank(
-        self,
-        query: str,
-        candidates: List[Union[SearchResultItem, Dict[str, Any]]],
-        top_k: Optional[int] = None,
-        *,
-        require_neural: bool = False,
-    ) -> List[Union[SearchResultItem, Dict[str, Any]]]:
-        return self._rerank(query, candidates, top_k, require_neural)
-
-    def _rerank(self, query, candidates, top_k, require_neural):
-        if not candidates:
-            return []
-
-        # Shallow copy to avoid mutating external caller's order unexpectedly
-        items = [dict(c) if isinstance(c, dict) else c.model_copy(deep=True) for c in candidates]
-
-        ranker = self._get_ranker()
-        if ranker is not None:
-            try:
-                from flashrank import RerankRequest
-                passages = [
-                    {"id": str(i), "text": getattr(c, "content", "") if not isinstance(c, dict) else c.get("content", "")}
-                    for i, c in enumerate(items)
-                ]
-                rerank_req = RerankRequest(query=query, passages=passages)
-                if getattr(ranker, "llm_model", None) is not None:
-                    with self._lock:
-                        results = ranker.rerank(rerank_req)
-                else:
-                    results = ranker.rerank(rerank_req)
-
-                score_map = {int(r["id"]): float(r["score"]) for r in results if "id" in r and "score" in r}
-                if (len(results) != len(items) or set(score_map) != set(range(len(items)))
-                        or any(not math.isfinite(value) or not 0 <= value <= 1 for value in score_map.values())):
-                    raise ValueError("Incomplete or invalid neural reranker scores")
-                for i, c in enumerate(items):
-                    if i in score_map:
-                        sc = round(score_map[i], 4)
-                    else:
-                        sc = self._compute_fallback_score(c, query)
-
-                    if isinstance(c, dict):
-                        c["rerank_score"] = sc
-                    else:
-                        c.rerank_score = sc
-
-                def sort_key(x):
-                    sc = getattr(x, "rerank_score", None) if not isinstance(x, dict) else x.get("rerank_score")
-                    base = getattr(x, "score", 0.0) if not isinstance(x, dict) else x.get("score", 0.0)
-                    return (sc if sc is not None else -1.0, base)
-
-                items.sort(key=sort_key, reverse=True)
-                self.backend = "flashrank"
-                return items[:top_k] if top_k else items
-            except Exception as e:
-                logger.warning("FlashRank execution failed ({}); heuristic ranking active.", type(e).__name__)
-
-        self.backend = "heuristic"
-        if require_neural:
-            raise NeuralRerankUnavailable("Neural retrieval is unavailable")
-        # This weighted heuristic is not cross-encoder or semantic-quality evidence.
-        for c in items:
-            sc = self._compute_fallback_score(c, query)
-            if isinstance(c, dict):
-                c["rerank_score"] = sc
-            else:
-                c.rerank_score = sc
-
-        def sort_key(x):
-            sc = getattr(x, "rerank_score", None) if not isinstance(x, dict) else x.get("rerank_score")
-            base = getattr(x, "score", 0.0) if not isinstance(x, dict) else x.get("score", 0.0)
-            return (sc if sc is not None else -1.0, base)
-
-        items.sort(key=sort_key, reverse=True)
-        return items[:top_k] if top_k else items
-
-
-_global_reranker: Optional[Union[CrossEncoderReranker, BGEReranker]] = None
+_global_reranker: Optional[BGEReranker] = None
 _reranker_init_lock = threading.Lock()
 
 
 def get_reranker(
-    model_name: str = BGE_RERANKER, max_length: int = 512, device: str = "auto",
-) -> Union[CrossEncoderReranker, BGEReranker]:
+    model_name: str = QWEN_RERANKER, max_length: int = 512, device: str = "auto",
+) -> BGEReranker:
+    if model_name not in (BGE_RERANKER, QWEN_RERANKER):
+        raise ValueError("Unsupported reranker model")
     global _global_reranker
     with _reranker_init_lock:
-        if (not _global_reranker or _global_reranker.model_name != model_name
-                or _global_reranker.max_length != max_length or getattr(_global_reranker, "device", device) != device):
-            if model_name == BGE_RERANKER:
-                _global_reranker = BGEReranker(CrossEncoderReranker(max_length=max_length), device)
-            else:
-                _global_reranker = CrossEncoderReranker(model_name=model_name, max_length=max_length)
-    return _global_reranker
+        if (_global_reranker is None or _global_reranker.max_length != max_length
+                or _global_reranker.device != device or _global_reranker.model_name != model_name):
+            cls = QwenReranker if model_name == QWEN_RERANKER else BGEReranker
+            _global_reranker = cls(max_length, device)
+        return _global_reranker
 
 
 class EvidenceEvaluator:
@@ -449,7 +247,9 @@ class EvidenceEvaluator:
         # 4. Out-of-Domain / Insufficient Evidence Condition:
         # FTS rank is not confidence: incidental OR matches cannot override weak semantic evidence.
         lexical_exact = max_sparse > 0 and bool(content_q_tokens) and terms_matched == len(content_q_tokens)
-        if (max_dense < eff_threshold and max_rerank < 0.40 and not lexical_exact) or (term_match_ratio == 0.0 and max_dense < 0.50 and max_rerank < 0.50):
+        # A reranker logit of zero maps to 0.5. Corroboration above is required independently.
+        if max_rerank < 0.50 and ((max_dense < eff_threshold and not lexical_exact)
+                                 or (term_match_ratio == 0.0 and max_dense < 0.50)):
             logger.info(
                 "Evidence Gate: Insufficient confidence (max_dense={:.4f} < {:.2f}, max_rerank={:.4f}) -> Refusal triggered.",
                 max_dense, eff_threshold, max_rerank,

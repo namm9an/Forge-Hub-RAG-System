@@ -37,7 +37,11 @@ def test_embedding_model_load_honors_device_and_cpu_threads(monkeypatch, device,
 
 
 @pytest.mark.asyncio
-async def test_model_warmup_rejects_heuristic_reranking():
+async def test_model_warmup_rejects_unavailable_reranking(monkeypatch):
+    from app.gating import QwenReranker
+    def fail(*args):
+        raise RuntimeError("Model unavailable")
+    monkeypatch.setattr(QwenReranker, "_scores", fail)
     from app.model_readiness import warmup_models
     with pytest.raises(RuntimeError, match="Neural reranker"):
         await warmup_models(Settings())  # Offline fixture substitutes encoder and disables neural ranker.
@@ -50,7 +54,7 @@ async def test_readiness_requires_completed_warmup_and_shutdown_clears_it(monkey
     public = key.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode()
     cfg = Settings(auth_public_key=public, auth_issuer="test-issuer", auth_audience="test-api")
     monkeypatch.setattr(main, "get_settings", lambda: cfg)
-    ranker = SimpleNamespace(backend="flashrank")
+    ranker = SimpleNamespace(backend="qwen3", backend_name="qwen3")
     monkeypatch.setattr(main, "get_reranker", lambda *_: ranker)
     events = []
     class Connection:
@@ -80,7 +84,7 @@ async def test_readiness_requires_completed_warmup_and_shutdown_clears_it(monkey
             assert events[:2] == ["schema", "warmup"]
             ranker.backend = "heuristic"
             assert (await client.get("/ready")).status_code == 503
-            ranker.backend = "flashrank"
+            ranker.backend = "qwen3"
         assert (await client.get("/ready")).status_code == 503
     assert events[-1] == "closed"
 
