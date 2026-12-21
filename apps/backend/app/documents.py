@@ -156,7 +156,8 @@ def _extract_pdf(file_bytes: bytes, settings: Settings):
             raise HTTPException(status_code=413, detail="PDF page limit exceeded")
         extracted, total_chars = [], 0
         for number, page in enumerate(pages, start=1):
-            text = extract_text(page) or ""
+            # PostgreSQL text cannot store NUL. Keep adjacent tokens separated.
+            text = (extract_text(page) or "").replace("\x00", " ")
             total_chars += len(text)
             if total_chars > max_chars:
                 raise HTTPException(status_code=413, detail="PDF extracted text limit exceeded")

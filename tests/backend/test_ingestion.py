@@ -1,5 +1,6 @@
 """Ingestion/storage contracts with synthetic PDFs and explicit fake tokenizers/models."""
 
+
 import asyncio
 from contextlib import nullcontext
 import io
@@ -348,6 +349,18 @@ def test_pdf_prose_uses_configured_spacing(monkeypatch):
     settings = get_settings().model_copy(update={"pdf_x_tolerance": 2.0})
     assert documents._extract_pdf(b"%PDF-synthetic", settings) == ([(1, "spacing 2.0")], 1)
     assert closed == [True]
+
+
+@pytest.mark.parametrize("fallback", [False, True])
+def test_pdf_nul_bytes_are_separators_before_indexing(monkeypatch, fallback):
+    from app import documents
+    from app.config import get_settings
+
+    page = SimpleNamespace(edges=[], extract_text=lambda **kwargs: "rate\x00limit", close=lambda: None)
+    primary = SimpleNamespace(pages=[] if fallback else [page])
+    monkeypatch.setattr(documents.pdfplumber, "open", lambda *_: nullcontext(primary))
+    monkeypatch.setattr(documents, "PdfReader", lambda *_: SimpleNamespace(pages=[page]))
+    assert documents._extract_pdf(b"%PDF-test", get_settings()) == ([(1, "rate limit")], 1)
 
 
 def test_two_column_pdf_keeps_continuation_sentences_together(pdf_bytes):
