@@ -31,7 +31,7 @@ def test_synthetic_claim_metrics_distinguish_unsupported_and_irrelevant_statemen
 @pytest.mark.parametrize("streaming", [False, True], ids=["json", "sse"])
 @pytest.mark.parametrize("provider_status", [200, 400, 503], ids=["mock-provider", "fallback-400", "fallback-503"])
 async def test_synthetic_answer_quality_contract(streaming, provider_status, monkeypatch):
-    from app import app, chat
+    from app import app, chat, db
     from app.auth import Principal, require_user
     from app.config import Settings, get_settings
     from app.schemas import SearchResultItem
@@ -46,6 +46,8 @@ async def test_synthetic_answer_quality_contract(streaming, provider_status, mon
     settings = Settings(_env_file=None, openrouter_api_key="synthetic-provider-key", max_history_turns=0)
     app.dependency_overrides[get_settings] = lambda: settings
     app.dependency_overrides[require_user] = lambda: Principal("quality-fixture-owner")
+
+    db._memory_store.documents["synthetic"] = {"id": "synthetic", "session_id": "quality-fixture"}
 
     async def retrieve(query, session_id, top_k, config, *, user_id):
         text = ". ".join(labeled[query]) + "."
