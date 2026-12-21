@@ -645,3 +645,22 @@ async def test_other_owner_is_rejected_before_model_work(authenticated_app, pdf_
         denied = await upload(client, pdf_bytes, session="private-session")
         assert denied.status_code == 404
     assert not attempted
+
+async def test_concurrent_deletes_and_reupload_preserve_only_the_new_document(authenticated_app, pdf_bytes):
+    from app import db
+
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=authenticated_app), base_url="http://test") as client:
+        original = await upload(client, pdf_bytes)
+        old_id = original.json()["documents"][0]["document_id"]
+        path = f"/api/documents/{old_id}"
+        first, second, replacement = await asyncio.gather(
+            client.delete(path), client.delete(path), upload(client, pdf_bytes)
+        )
+        assert sorted([first.status_code, second.status_code]) == [200, 404]
+        assert replacement.status_code == 200
+        new_id = replacement.json()["documents"][0]["document_id"]
+        assert new_id != old_id
+        assert set(db._memory_store.documents) == {new_id}
+        assert db._memory_store.sessions["ingestion-session"]["total_documents"] == 1
+        assert {row["document_id"] for row in db._memory_store.chunks.values()} == {new_id}
+        assert set(db._memory_store.embeddings) == set(db._memory_store.chunks)

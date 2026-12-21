@@ -616,6 +616,12 @@ async def _save_completed_turn(req, principal, prepared, answer, sources, genera
         session_record_id = await authorize_session(req.session_id, principal.user_id)
         if session_record_id != prepared.session_record_id:
             raise HTTPException(status_code=404, detail="Session not found")
+        # Deletion takes the same session lock. A new upload with the same name has a new ID.
+        required = {s.document_id for s in sources if s.document_id}
+        if required:
+            current = await fetch("SELECT id FROM documents WHERE session_id=$1", req.session_id)
+            if not required.issubset(str(row["id"]) for row in current):
+                raise HTTPException(409, "Source document changed during generation")
         await execute(
             "INSERT INTO chat_history (session_id, user_message, assistant_message, source_documents, "
             "processing_time_ms, retrieval_ms, generation_ms) VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7)",

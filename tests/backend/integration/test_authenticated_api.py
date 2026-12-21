@@ -10,31 +10,6 @@ from tests.backend.pdf_fixture import make_pdf
 pytestmark = [pytest.mark.postgres, pytest.mark.asyncio]
 
 
-@pytest.fixture
-def authenticated_database(monkeypatch, postgres_connection):
-    class RollbackPool:
-        # One rollback-owned connection serializes SQL in this fixture, never a load-test stand-in.
-        def __init__(self):
-            self.lock = asyncio.Lock()
-
-        @asynccontextmanager
-        async def acquire(self):
-            async with self.lock:
-                yield postgres_connection
-
-    monkeypatch.setattr(db, "_pool", RollbackPool())
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    public = key.public_key().public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode()
-    settings = Settings(auth_public_key=public, auth_issuer="forge-test-issuer", auth_audience="forge-test-api")
-    app.dependency_overrides[get_settings] = lambda: settings
-    def credentials(subject):
-        now = int(time.time())
-        token = jwt.encode(dict(sub=subject, iss=settings.auth_issuer, aud=settings.auth_audience,
-                                iat=now, exp=now+300), key, algorithm="RS256")
-        return {"Authorization": "Bearer " + token}
-    return credentials, postgres_connection
-
-
 async def test_two_signed_users_cannot_access_each_others_data(authenticated_database):
     credentials, connection = authenticated_database
     a, b = credentials("alice"), credentials("bob")
@@ -245,3 +220,49 @@ async def test_bge_pdf_upload_and_owned_vector_search(authenticated_database):
         assert hit["dense_score"] == 1 and hit["filename"] == "archive.pdf"
         denied = await client.post("/api/search/hybrid", headers=credentials("bob"), json=query)
         assert denied.status_code == 404
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_document_deleted_during_generation_cannot_be_saved(authenticated_database, monkeypatch, stream):
+    import asyncio
+    from time import perf_counter
+
+    from app import chat, sessions
+    from app.schemas import ConfidenceLevel, Source
+
+    credentials, connection = authenticated_database
+    headers = credentials("owner")
+    sid = "document-race"
+    from app.auth import verify_token
+    owner = verify_token(headers["Authorization"].removeprefix("Bearer "), app.dependency_overrides[get_settings]())
+    record = await sessions.authorize_session(sid, owner.user_id, create=True)
+    doc = await connection.fetchval(
+        "INSERT INTO documents(session_id,filename,file_size,total_pages) VALUES($1,'old.pdf',50,1) RETURNING id", sid
+    )
+    source = Source(id="old", document_id=str(doc), filename="old.pdf", content="The limit is ten.")
+    ready, resume = asyncio.Event(), asyncio.Event()
+
+    async def paused(*args):
+        ready.set()
+        await resume.wait()
+        return chat.PreparedEvidence(record, perf_counter(), 1, "limit", ConfidenceLevel.HIGH, False, [source], [])
+
+    monkeypatch.setattr(chat, "_prepare_evidence", paused)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        path = "/api/chat/stream" if stream else "/api/chat"
+        pending = asyncio.create_task(client.post(path, headers={**headers, "Accept": "text/event-stream"},
+                                                  json={"session_id": sid, "query": "What is the limit?"}))
+        try:
+            await asyncio.wait_for(ready.wait(), 5)
+            removed = await client.delete(f"/api/documents/{doc}", headers=headers)
+            assert removed.status_code == 200
+            await connection.execute(
+                "INSERT INTO documents(session_id,filename,file_size,total_pages) VALUES($1,'old.pdf',50,1)", sid
+            )
+        finally:
+            resume.set()
+            result = await pending
+    if stream:
+        assert "event: error" in result.text and "event: complete" not in result.text
+    else:
+        assert result.status_code == 409
+    assert await connection.fetchval("SELECT count(*) FROM chat_history WHERE session_id=$1", sid) == 0
