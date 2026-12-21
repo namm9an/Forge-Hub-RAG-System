@@ -19,7 +19,8 @@ from .config import Settings, get_settings
 from .conflicts import alternative_explanations, asks_to_compare_documents, conflicting_claims
 from .db import execute, fetch, transaction
 from .embeddings import run_reranking
-from .gating import EvidenceEvaluator, NeuralRerankUnavailable, REFUSAL_MESSAGE, get_reranker, prune_and_format_context, split_into_sentences
+from .gating import EvidenceEvaluator, NeuralRerankUnavailable, REFUSAL_MESSAGE, get_reranker, linked_evidence, prune_and_format_context, split_into_sentences
+from .multihop import paired_order
 from .retrieval import deduplicate_ranked_candidates, retrieve_candidates
 from .schemas import ChatHistoryResponse, ChatRequest, ChatResponse, ConfidenceLevel, Source
 from .sessions import authorize_session, read_history
@@ -367,6 +368,7 @@ async def _perform_hybrid_retrieval(query: str, session_id: str, top_k: int, set
     pool_size = max(top_k * 3, settings.reranker_candidate_pool)
     return await retrieve_candidates(
         query, session_id, settings, pool_size, user_id=user_id, dense_pool_size=min(10, pool_size // 2),
+        multi_hop=settings.multi_hop,
     )
 
 
@@ -378,11 +380,23 @@ async def _rerank_for_chat(reranker, settings, **kwargs):
 
 
 async def _rank_parent_candidates(reranker, settings, *, query, candidates, top_k, session_id, user_id):
+    question = query.partition("\nPrevious user questions:")[0]
+    compare = asks_to_compare_documents(question)
+    if settings.multi_hop and not compare and top_k >= 2 and len(candidates) > top_k:
+        # A unique chain can be below the cut. Score both full parents, then verify again
+        # after ranking and packing. Ambiguous or unsupported plans retain the full pool.
+        plan = linked_evidence(question, candidates, shortlist=True)
+        if plan:
+            candidates = [candidates[index] for index, _ in plan]
     ranked = await _rerank_for_chat(reranker, settings, query=query, candidates=candidates)
-    compare = asks_to_compare_documents(query.partition("\nPrevious user questions:")[0])
+    joint = settings.multi_hop and top_k == 5 and not compare and any(getattr(r, '_linked_ids', None) for r in ranked)
     distinct = await deduplicate_ranked_candidates(
-        ranked, top_k=len(ranked) if compare else top_k, session_id=session_id, user_id=user_id,
+        ranked, top_k=len(ranked) if compare or joint else top_k, session_id=session_id, user_id=user_id,
     )
+    if joint:
+        by_id = {item.chunk_id: item for item in distinct}
+        links = {key: item._linked_ids for key, item in by_id.items()}
+        return [by_id[key] for key in paired_order(list(by_id), links)[:top_k]]
     if not compare or len(distinct) <= top_k:
         return distinct
     # For explicit cross-document comparisons take each document's best passage before its second.
@@ -451,6 +465,9 @@ def _adjacent_support(question, focused, parents):
 async def _focus_candidates(query, candidates, settings, reranker, threshold, *, question=None):
     """Use independently supported sentence windows or the original supported chunk."""
     parents = [dict(c) if isinstance(c, dict) else c.model_dump() for c in candidates]
+    chain = linked_evidence(question or query, parents)
+    if chain is not None:
+        return [dict(parents[index], content=text) for index, text in chain]
     sentences = [split_into_sentences(c["content"]) for c in parents]
     windows = []
     for parent, parts in enumerate(sentences):

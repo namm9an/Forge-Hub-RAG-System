@@ -67,6 +67,7 @@ class Settings(BaseSettings):
     reranker_model: Literal["BAAI/bge-reranker-v2-m3", "Qwen/Qwen3-Reranker-0.6B"] = QWEN_RERANKER
     reranker_device: Literal["auto", "cpu", "cuda"] = "auto"
     reranker_max_length: int = Field(default=512, ge=64, le=512)
+    multi_hop: bool = True
     reranker_candidate_pool: int = Field(default=20, ge=5, le=150)
     max_files_per_session: int = Field(default=3, ge=1, le=100, description="Cumulative maximum files per session")
     max_total_bytes: int = Field(default=50 * 1024 * 1024, ge=1024, le=100 * 1024 * 1024)

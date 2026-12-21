@@ -56,6 +56,13 @@ _QUESTION_FILLER = frozenset(
 _DURATION_FILLER = _QUESTION_FILLER | {"take", "takes"}
 
 
+_COUNT = re.compile(rf"\b(?:\d+(?:,\d+)*|{'|'.join(NUMBER_WORDS)}|once|twice|thrice)\b", re.I)
+_FREQUENCY = re.compile(
+    rf"\b(?:every|each|per)\s+(?:other\s+)?(?:{_AMOUNT})?{_TIME_UNIT}\b|"
+    r"\b(?:hourly|daily|weekly|monthly|annually|continuously|never|once|twice)\b", re.I,
+)
+
+
 def _terms(text: str) -> set[str]:
     words = {word.removesuffix("s") for word in re.findall(r"\w+", text.casefold())}
     return words | {word[:-1] for word in words if word.endswith("ed")}
@@ -71,6 +78,90 @@ def _supports_metrics(question, excerpts, requested, require_all):
         if not needs_value or _METRIC_VALUE.match(sentence[metric.end():])
     }
     return requested <= found if require_all else bool(requested & found)
+
+
+# A named dependency and its temporal property may live in separate passages.
+_LINK_QUESTION = re.compile(
+    r"^(?:(?:which|what) (?:service|team|vendor|system|provider|component|tool|company)|who) "
+    r"(?P<task>[\w -]{2,100}?) for (?P<owner>[\w .-]{1,80}?)\s*[,]?\s+and "
+    r"how (?P<kind>often|frequently|long) (?:does|do) "
+    r"(?:it|they|(?:this|that|the) \w+) (?P<action>[\w -]{2,100})\??$", re.I,
+)
+_UNCERTAIN = re.compile(r"\b(?:not|no|never|may|might|could|should|unless|if|except|previously|formerly|instead|possibly|would)\b", re.I)
+_WEEKDAY = re.compile(r"\bevery (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b", re.I)
+
+
+def _action_words(text):
+    words = re.findall(r"\w+", text.casefold())
+    return {re.sub(r"(?:ing|(?<=sh)es|s)$", "", word) for word in words
+            if word not in {"the", "a", "its", "their", "handles", "performs"}}
+
+
+def linked_evidence(question, candidates, *, shortlist=False):
+    """None delegates ordinary questions. A recognized but incomplete chain fails closed."""
+    request = _LINK_QUESTION.fullmatch(question.strip())
+    if not request:
+        return None
+    owner = re.escape(request["owner"].strip())
+    assignment = re.compile(
+        rf"^(?:the )?{owner} (?:"
+        r"(?:delegates|assigns|outsources) (?P<task>[\w -]+?) to (?P<target>[\w -]+?)(?: \((?P<alias>[a-z][a-z0-9-]{1,11})\))?"
+        r"|uses (?P<provider>[\w -]+?) for (?P<purpose>[\w -]+))\.?$", re.I)
+    direct = re.compile(rf"^(?:the )?([\w -]+?) {re.escape(request['task'])} for {owner}\.?$", re.I)
+    task = _action_words(request["task"])
+    action = _action_words(request["action"])
+    if not task or not action:
+        return []
+    statements = []
+    for idx, item in enumerate(candidates):
+        row = item if isinstance(item, dict) else item.model_dump()
+        score = row.get("rerank_score")
+        if not shortlist and (score is None or not math.isfinite(score) or score < 0.5):
+            continue
+        for sentence in split_into_sentences(row.get("content") or ""):
+            text = " ".join(sentence.split())
+            if not _UNCERTAIN.search(text):
+                statements.append((idx, text))
+    links = {}
+    for idx, text in statements:
+        match = assignment.fullmatch(text)
+        if match and task == _action_words(match["task"] or match["purpose"]):
+            target = (match["target"] or match["provider"]).casefold()
+            links.setdefault(target, (idx, text, match["alias"]))
+        elif named := direct.fullmatch(text):
+            links.setdefault(named[1].casefold(), (idx, text, None))
+    if len(links) != 1:
+        return []
+    target, (lead, assignment_text, alias) = next(iter(links.items()))
+    # Only accept an acronym the assignment itself defines, never guessed initials.
+    names = [target]
+    if alias and alias.isupper() and alias.casefold() == "".join(w[0] for w in target.split()):
+        names.append(alias.casefold())
+    facts = {}
+    for idx, text in statements:
+        name = next((n for n in names if text.casefold().startswith(n + " ")), None)
+        if not name:
+            continue
+        predicate = text[len(name):].strip()
+        if request["kind"].lower() == "long":
+            timing = _DURATION.search(predicate)
+            if _FREQUENCY.search(predicate):
+                continue
+        else:
+            timing = _FREQUENCY.search(predicate) or _WEEKDAY.search(predicate)
+        if not timing:
+            continue
+        operation = predicate[:timing.start()].removesuffix("for ").strip()
+        if _action_words(operation.partition(" ")[0]) != _action_words(request["action"].partition(" ")[0]):
+            continue
+        if action <= _action_words(operation) and not re.search(r"[,;]|\b(?:and|but|or)\b", operation, re.I):
+            facts.setdefault(text.casefold(), (idx, text))
+    if len(facts) != 1:
+        return []
+    fact, fact_text = next(iter(facts.values()))
+    if lead == fact:
+        return [(lead, assignment_text + " " + fact_text)]
+    return [(lead, assignment_text), (fact, fact_text)]
 
 
 def _corroborates_question(question: str, excerpt: str) -> bool:
@@ -138,6 +229,14 @@ def _corroborates_question(question: str, excerpt: str) -> bool:
             and (not retention or _RETENTION.search(sentence))
             for sentence in split_into_sentences(excerpt)
         )
+    if re.match(r"^how (?:frequently|often)\b", question, re.I):
+        return bool(_FREQUENCY.search(excerpt))
+
+    # A related operation on a different object cannot establish its location or timing.
+    target = re.search(r"^(?:where|when)\b.*\b(?:store|delete|remove|save)\s+(\w[\w -]*)\??$", question, re.I)
+    if target:
+        noun = target[1].split()[-1]
+        return bool(_terms(noun) & _terms(excerpt))
     return True
 
 
@@ -233,6 +332,23 @@ class EvidenceEvaluator:
             _supports_metrics(question, excerpts, metrics, require_all_metrics) if metrics
             else any(_corroborates_question(question, excerpt) for excerpt in excerpts)
         )
+        # Check the packed evidence once. Other passages may answer a second part.
+        if require_all_metrics and not _DURATION_QUESTION.match(question):
+            count = re.match(r"^how many (\w[\w -]*?)\s+(?:do|does|did|can|may|must|will|are|were|should)\b", question, re.I)
+            if count:
+                unit = count[1].split()[-1].casefold()
+                units = _terms(unit)
+                if unit == "times":
+                    units.update({"once", "twice", "thrice", "retry", "retrie", "attempt"})
+                if not any(
+                    _COUNT.search(line) and units & _terms(line)
+                    and (unit != "times" or not _DURATION.search(line) or _COUNT.search(_DURATION.sub("", line)))
+                    for text in excerpts for line in split_into_sentences(text)
+                ):
+                    return ConfidenceLevel.LOW, True, REFUSAL_MESSAGE
+        linked = linked_evidence(question, candidates)
+        if linked is not None:
+            corroborated = bool(linked)
         if not corroborated:
             return ConfidenceLevel.LOW, True, REFUSAL_MESSAGE
         all_text = " ".join(excerpts).lower()

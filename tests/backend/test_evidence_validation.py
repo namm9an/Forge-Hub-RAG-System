@@ -2,6 +2,20 @@ from app.gating import EvidenceEvaluator, REFUSAL_MESSAGE
 import math
 import pytest
 
+@pytest.mark.parametrize("question, text, supported", [
+    ("How many cores does the node need?", "The node has a 12 GB cache.", False),
+    ("How many cores does the node need?", "The node needs four cores.", True),
+    ("How many times may a client retry?", "Clients retry after 30 seconds.", False),
+    ("How many times may a client retry?", "The client retries twice.", True),
+    ("How often does the worker poll?", "A worker polls on startup.", False),
+    ("How frequently does the worker poll?", "It polls every minute.", True),
+    ("Where does the system store signing keys?", "It stores signed messages.", False),
+    ("Where does the system store signing keys?", "Keys are held in a vault.", True),
+    ("When does the service delete logs?", "It deletes temporary files.", False),
+])
+def test_requested_detail_must_be_present(question, text, supported):
+    item = {"content": text, "dense_score": 0.98, "rerank_score": 0.99}
+    assert EvidenceEvaluator().evaluate(question, [item])[1] is not supported
 
 def test_large_lexical_rank_with_only_incidental_overlap_does_not_defeat_refusal():
     candidate = {"content": "Network route selection uses replicated routing tables.",
