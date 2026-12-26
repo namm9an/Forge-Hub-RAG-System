@@ -429,7 +429,8 @@ async def _rank_parent_candidates(reranker, settings, *, query, candidates, top_
     if joint:
         by_id = {item.chunk_id: item for item in distinct}
         links = {key: item._linked_ids for key, item in by_id.items()}
-        return [by_id[key] for key in paired_order(list(by_id), links)[:top_k]]
+        direct = [c.chunk_id for c in candidates if not c._reserve_bridge]
+        return [by_id[key] for key in paired_order(list(by_id), links, candidates=direct)[:top_k]]
     if not compare or len(distinct) <= top_k:
         return distinct
     # For explicit cross-document comparisons take each document's best passage before its second.

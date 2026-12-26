@@ -69,6 +69,7 @@ class HybridSearchRequest(BaseModel):
 
 
 class SearchResultItem(BaseModel):
+    _reserve_bridge: bool = PrivateAttr(default=False)
     _linked_ids: set[str] = PrivateAttr(default_factory=set)
     chunk_id: str
     document_id: str

@@ -6,7 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Query, Depends, HTTPException
 
 from .bge import expand_terms
-from .multihop import expansion, interleave, title_graph
+from .multihop import expansion, interleave, reserve_bridges, title_evidence
 from .config import BGE_ENCODER, get_settings, Settings
 from .auth import Principal, require_user
 from .conflicts import claim_signatures
@@ -187,7 +187,9 @@ async def _expand_owned(query, vector, base, session_id, user_id, limit):
         return base
     titles = [r["heading"] or (r["filename"].removesuffix(".pdf") if r["chunk_index"] == 0 else "")
               for r in rows]
-    links, mentions = await asyncio.to_thread(title_graph, titles, [r["content"] for r in rows])
+    texts = [r["content"] for r in rows]
+    # Exact titles alone control the search pivot and its original candidate order.
+    links, mentions, extended = await asyncio.to_thread(title_evidence, titles, texts)
     order = [positions[item.chunk_id] for item in base]
     chosen, pivot = expansion(order, mentions(query), links)
     if pivot is not None:
@@ -208,6 +210,9 @@ async def _expand_owned(query, vector, base, session_id, user_id, limit):
             """, vector, session_id, user_id, rows[pivot]["chunk_id"], [r["chunk_id"] for r in rows], limit,
         )
         chosen = interleave(chosen, [positions[str(r["chunk_id"])] for r in second], limit)
+    direct = set(chosen)
+    chosen = reserve_bridges(chosen, extended, limit)
+    pool = set(chosen)
     by_id = {item.chunk_id: item for item in base}
     result = []
     for i in chosen:
@@ -218,7 +223,13 @@ async def _expand_owned(query, vector, base, session_id, user_id, limit):
                 chunk_id=ids[i], document_id=str(row["document_id"]), filename=row["filename"],
                 page_number=row["page_number"], score=0, dense_score=row["dense_score"], content=row["content"],
             )
-        item._linked_ids = {ids[j] for j in links[i]}
+        partners = links[i] & pool
+        if not partners:
+            inferred = extended[i] & pool
+            if len(inferred) == 1:
+                partners = inferred
+        item._reserve_bridge = i not in direct
+        item._linked_ids = {ids[j] for j in partners}
         result.append(item)
     return result
 
