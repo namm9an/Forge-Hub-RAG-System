@@ -13,7 +13,7 @@ Forge Hub answers questions over PDFs with page-level citations. It combines BGE
 
 ## Results
 
-Forge Hub retrieved all required evidence in the first five passages for **183 of 200 HotpotQA questions (91.5%)**, up from 171/200 on the same subset. The retriever found the required evidence somewhere in the candidate pool for 194 questions. Eleven of those lost a required passage during ranking or selection.
+Forge Hub retrieved all required evidence in the first five passages for **190 of 200 HotpotQA questions (95%)** on a fixed regression set, up from 183. Five questions lacked a required passage in the candidate pool. Five more lost one during ranking. This measures evidence retrieval before answer generation.
 
 The selected BGE-M3 and Qwen3 pair also recovered complete evidence for **53 of 56** questions in a separate model comparison. These scores measure retrieval. Generated answers can still misstate an otherwise correctly cited fact.
 

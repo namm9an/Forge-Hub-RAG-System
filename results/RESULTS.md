@@ -1,6 +1,6 @@
 # Forge Hub evaluation results
 
-The selected chat pipeline recovered all required passages in the first five results for **183 of 200 questions (91.5%)** on a fixed HotpotQA subset. A separate comparison selected the model pair. Neither score measures generated answer accuracy.
+The selected chat pipeline recovered all required passages in the first five results for **190 of 200 questions (95%)** on a fixed HotpotQA subset. These questions informed development. The score measures retrieval before answer generation.
 
 [Evaluation methodology](../methodology/METHODOLOGY.md) · [Architecture and setup](../README.md)
 
@@ -23,31 +23,34 @@ The matched T4 reranking batch took 191.6 seconds with Qwen3 and 67.0 seconds wi
 
 In a historical comparison with BGE reranking, weighted reciprocal rank fusion recovered both wordings of 52/70 questions. Normalizing component scores recovered 53/70, but on the 15 hardest original CPython paraphrases it recovered four versus six with rank fusion. Extra window embeddings alone left the paired count at 52/70. We kept weighted rank fusion and a bounded set of dense candidates so that keyword matches cannot crowd out every semantic match.
 
-On the current 200-question run, **194** candidate pools contained all required evidence. **183** final lists retained it. Six misses occurred before final selection and eleven during ranking or selection. This identifies where to investigate next.
+The candidate pool contained every required passage for **195/200** questions, up from 194. Five of those 195 lost a required passage during ranking or selection, down from eleven.
 
 ## 3. Semantic robustness
 
 Adding heading context raised the BGE-M3 and BGE reranker pair from 49/56 to 51/56. With Qwen3 reranking, the corresponding change was 52/56 to 53/56. Headings provide context for passages whose subject appears outside the body text.
 
-In the earlier BGE application evaluation, both wordings reached the required evidence in 58/70 pairs. Only 42/70 retained it after filtering. A stricter check can lose a valid answer even when retrieval succeeds. The current backend checks retention-period and TTL wording against the requested resource and a stated duration. The new targeted checks do not establish a new score on those 70 pairs.
+With BGE-M3 and Qwen3, both phrasings retrieved the required evidence in **66/70 pairs**, up from 62. After filtering, **60/70 pairs** retained it, up from 54. All gains came from development examples. No previously successful pair failed.
+
+Of 140 individual questions, 135 passed the evidence gate. All 135 extractive answers had valid citations, but six lacked some required evidence. A valid citation alone cannot establish completeness.
 
 ## 4. Multi-hop reasoning
 
 | Application retrieval path | Complete evidence in top five |
 |---|---:|
 | Earlier hybrid BGE baseline | 171/200 (85.5%) |
-| BGE-M3, title links, adaptive retrieval, Qwen3 and joint selection | **183/200 (91.5%)** |
+| Previous BGE-M3 and Qwen3 with adaptive title links and joint selection | 183/200 (91.5%) |
+| Same models with bounded bridge recovery and revised selection | **190/200 (95%)** |
 
-The application gained 17 questions and lost five, a net improvement of six percentage points. It covered 144/161 bridge questions and 39/39 comparison questions. The database version, reranker and retrieval logic changed together.
+The revision recovered seven previously missed bridge questions and preserved every earlier success. It covered 151/161 bridge questions and 39/39 comparison questions.
 
-An earlier controlled experiment started from dense results with supplied titles. It scored 175/200 before linking, 188/200 with title links and joint selection, and 189/200 with adaptive search added. The application starts from hybrid results. Its measured score is lower. Expanding links also reduced coverage from 8/8 to 6/8 on an archived cross-page PDF check. This is why expansion is bounded and can be disabled.
+An earlier dense retrieval experiment with supplied titles scored 175/200 before linking, 188/200 with title links and joint selection, and 189/200 with adaptive search added. The application starts from hybrid results. Expanding links reduced coverage from 8/8 to 6/8 on a separate archived cross-page PDF check. Expansion remains bounded and optional.
 
 ## 5. Evidence verification and refusal
 
 | Configuration | Supported cases kept with expected evidence | Unsupported cases admitted |
 |---|---:|---:|
 | Earlier hardened BGE pipeline | 24/26 | 0/16 |
-| Current BGE-M3 and Qwen3 pipeline | **26/26** | **0/16** |
+| Earlier Windows check with BGE-M3 and Qwen3 | **26/26** | **0/16** |
 
 These 42 synthetic examples were used during development. They check evidence acceptance before generation. An earlier independent QA verifier retained only 12/26 supported cases, so we kept evidence checks inside the retrieval pipeline.
 

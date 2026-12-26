@@ -28,13 +28,15 @@ We built a disposable pgvector database with a separate document per title and e
 - Search explicit title links over at most 2,048 passages. If a bridge is missing, allow one additional vector lookup. Rerank, deduplicate and apply the bounded joint selector. Return at most five items.
 - Record the pool and final passage identifiers for every question. Independently verify the fixture hash, question order, group labels, unique IDs, pool membership and per-question hit flags before computing totals. Count wins and losses relative to the previous run.
 
-The newer run used PostgreSQL 19.0, pgvector 1.0.0 and a Tesla T4. The earlier application run used PostgreSQL 16.16 and BGE reranking. The earlier title-link notebook started with dense retrieval. The comparisons cannot isolate the contribution of any single code change.
+The earlier hybrid baseline used PostgreSQL 16.16 and BGE reranking. The next run used PostgreSQL 19.0, pgvector 1.0.0 and Qwen3 reranking. The latest comparison held the model pair and question set fixed. The earlier dense title-link experiment used a different retrieval path.
 
-The GPU snapshot preceded the final changes to explicit acronym handling, conflict phrasing and response validation. No question in the subset matched the assignment-and-schedule rule. The score describes the measured retrieval snapshot, not a live service guarantee.
+On a Tesla T4 we replayed the revised application using the same public inputs and reused model scores for identical inputs. Literal title references control the search pivot. Unambiguous shorter references can supplement the candidate pool within its budget. We compared retrieved IDs against the previous application results question by question. Development included reviewing misses, so this is a regression check.
+
+For the 70 pairs we also checked both individual phrasings after passage selection, context packing and refusal checks. Both phrasings must retain every required evidence group. We separately checked citation validity for admitted extractive responses. No live generator participated in this replay.
 
 ## Evidence, generation and failure cases
 
-**Evidence acceptance.** A frozen set contains 26 answerable and 16 unsupported synthetic prompts. The current Windows CPU run retrieved all candidate pools first, then scored each using Qwen3 and checked the packed evidence. A supported case passes only when accepted with every required phrase on its expected source page. An unsupported admission is any acceptance of a negative case. The earlier BGE pipeline accepted 25 supported questions but retained all expected evidence in only 24. These are development regressions, not population error rates.
+**Evidence acceptance.** An earlier Windows CPU run used 26 answerable and 16 unsupported synthetic prompts. It retrieved candidates, scored them with Qwen3 and checked the packed evidence. A supported case passes only when accepted with every required phrase on its expected source page. An unsupported admission is any acceptance of a negative case. These cases informed development.
 
 **Generation.** A separate non-streaming Groq check used five synthetic inputs and reconstructed source tags with `openai/gpt-oss-120b`. We checked claim support, quantities, units, citations and refusals. This check bypassed retrieval. A partly supported answer remains a failure of full grounding even when every citation resolves.
 
