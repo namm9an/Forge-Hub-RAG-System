@@ -102,3 +102,13 @@ def test_explicit_acronym_links_the_named_service_to_its_schedule(alias):
     assert not linked_evidence(ASK, [lead, item("c", "KB Labs rotates its package signing keys weekly.")])
     ambiguous = item("d", "Harbor delegates package signing to Kite Bank (KB).")
     assert not linked_evidence(ASK, [lead, ambiguous, fact])
+
+
+@pytest.mark.parametrize("shortlist", [True, False])
+def test_acronym_collision_outside_the_assignment_stops_linking(shortlist):
+    from app.gating import linked_evidence
+
+    lead = item("a", "Harbor delegates package signing to Kestrel Bridge (KB).")
+    fact = item("b", "Kite Bank (KB) is a provider. KB rotates its package signing keys weekly.")
+    for pair in ([lead, fact], [fact, lead]):
+        assert linked_evidence(ASK, pair, shortlist=shortlist) == []

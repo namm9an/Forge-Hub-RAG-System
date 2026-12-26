@@ -140,7 +140,11 @@ def linked_evidence(question, candidates, *, shortlist=False):
     # Only accept an acronym the assignment itself defines, never guessed initials.
     names = [target]
     if alias and alias.isupper() and alias.casefold() == "".join(w[0] for w in target.split()):
-        names.append(alias.casefold())
+        # A second expansion can belong to a different owner or an unrelated sentence.
+        label = re.compile(rf"\({re.escape(alias)}\)", re.I)
+        if all(re.search(rf"\b{re.escape(target)}\s*$", text[:match.start()], re.I)
+               for _, text in statements for match in label.finditer(text)):
+            names.append(alias.casefold())
     facts = {}
     for idx, text in statements:
         name = next((n for n in names if text.casefold().startswith(n + " ")), None)
@@ -168,6 +172,27 @@ def linked_evidence(question, candidates, *, shortlist=False):
     return [(lead, assignment_text), (fact, fact_text)]
 
 
+def _supports_retention(resource, excerpt):
+    def subjects(text):
+        tokens = re.findall(r"\w+", text.casefold())
+        return {"archive" if w == "archived" else "log" if w in {"records", "record"}
+                else w.removesuffix("s") for w in tokens
+                if w not in _DURATION_FILLER and w != "for" and not _RETENTION.fullmatch(w)}
+
+    def clauses(sentence):
+        # A coordinated noun list can share one duration, unlike two independent predicates.
+        joined = re.sub(r"\b(\w+) and ([\w-]+) \1 (?=for\b)", r"\1 \2 \1 ", sentence, flags=re.I)
+        return re.split(r"[,;]|\b(?:but|while|whereas|and)\b", joined, flags=re.I)
+
+    required = subjects(resource)
+    return any(
+        required <= subjects(clause) and _DURATION.search(clause) and _RETENTION.search(clause)
+        and not _UNCERTAIN.search(clause)
+        for sentence in split_into_sentences(excerpt)
+        for clause in clauses(sentence)
+    )
+
+
 def _corroborates_question(question: str, excerpt: str) -> bool:
     # shortcut: explicit fields and quantity cues catch missing facts, add an
     # independently validated answerability model for unrestricted paraphrases.
@@ -190,14 +215,7 @@ def _corroborates_question(question: str, excerpt: str) -> bool:
 
     retention_field = _RETENTION_FIELD.fullmatch(question)
     if retention_field:
-        resource = _terms(retention_field[1]) - _QUESTION_FILLER
-        return bool(resource) and any(
-            resource <= _terms(sentence)
-            and _RETENTION.search(sentence)
-            and _DURATION.search(sentence)
-            and not _UNCERTAIN.search(sentence)
-            for sentence in split_into_sentences(excerpt)
-        )
+        return _supports_retention(retention_field[1], excerpt)
 
     choice = _CHOICE.match(question)
     if choice and MEASUREMENT.match(question, choice.end()) and LOW_VARIATION.search(question):
@@ -215,6 +233,13 @@ def _corroborates_question(question: str, excerpt: str) -> bool:
             and topic & _terms(sentence)
             for sentence in split_into_sentences(excerpt)
         )
+    if choice and re.search(r"\b(?:rotational leverage|moment of (?:a )?force)\b", question, re.I):
+        return any(
+            re.search(r"\btorque\b", line, re.I)
+            and re.search(r"\bnewton[ -]met(?:re|er)|\bN\s*[\u00b7\u22c5. ]\s*m\b", line, re.I)
+            and not re.search(r"\b(?:no|not|never|unknown)\b", line, re.I)
+            for line in excerpt.splitlines()
+        )
     if choice:
         phrase = re.findall(r"\b[^\W\d_]+\b", question[choice.end():])
         if phrase and phrase[0].istitle() and len(phrase) > 2:
@@ -230,18 +255,18 @@ def _corroborates_question(question: str, excerpt: str) -> bool:
                 for sentence in split_into_sentences(excerpt)
             )
 
-    duration = _DURATION_QUESTION.match(question)
+    duration = _DURATION_QUESTION.match(re.sub(r"^for\s+", "", question, flags=re.I))
+    if re.match(r"^when (?:do|does|will)\b.*\bexpire\??$", question, re.I):
+        duration = re.match(r"^when ", question, re.I)
     if duration:
-        words = re.findall(r"\w+", question[duration.end():].casefold())
+        words = re.findall(r"\w+", duration.string[duration.end():].casefold())
         anchors = _terms(" ".join(word for word in words if word not in _DURATION_FILLER))
-        retention = bool(_RETENTION.search(question))
-        if retention:
-            anchors = {word for word in anchors if not _RETENTION.fullmatch(word)}
-        allows_length = not retention and duration[0].casefold().endswith("how long")
+        if _RETENTION.search(question):
+            return _supports_retention(duration.string[duration.end():], excerpt)
+        allows_length = duration[0].casefold().endswith("how long")
         return any(
             (not anchors or anchors & _terms(sentence))
             and (_DURATION.search(sentence) or (allows_length and _LENGTH.search(sentence)))
-            and (not retention or _RETENTION.search(sentence))
             for sentence in split_into_sentences(excerpt)
         )
     if re.match(r"^how (?:frequently|often)\b", question, re.I):

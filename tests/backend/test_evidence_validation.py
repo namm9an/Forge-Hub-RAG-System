@@ -309,3 +309,77 @@ def test_claim_comparison_does_not_merge_question_topics():
 def test_retention_paraphrases_require_a_duration_for_the_requested_resource(question, text, supported):
     row = {"content": text, "dense_score": 0.98, "rerank_score": 0.99}
     assert EvidenceEvaluator().evaluate(question, [row])[1] is not supported
+
+
+@pytest.mark.parametrize("question", [
+    "How long does Juniper keep access logs?",
+    "For how long are Juniper access logs retained?",
+    "When do Juniper access logs expire?",
+])
+@pytest.mark.parametrize("text,expected", [
+    ("Juniper retains access logs for 45 days.", True),
+    ("Juniper access logs expire after six weeks.", True),
+    ("Juniper retains billing logs for 45 days.", False),
+    ("Cedar retains access logs for 45 days.", False),
+    ("Juniper may retain access logs for 45 days.", False),
+])
+def test_retention_rewording_preserves_subject_and_object(question, text, expected):
+    row = dict(content=text, dense_score=.96, rerank_score=.97)
+    assert EvidenceEvaluator().evaluate(question, [row])[1] is not expected
+
+
+@pytest.mark.parametrize("query,term", [
+    ("How do I skip invalid bytes during decoding?", "decode errors ignore"),
+    ("Which Unicode identifier maps a character?", "code point"),
+    ("How can a string preserve backslashes literally?", "raw string"),
+    ("What is the moment of a force?", "torque"),
+])
+def test_technical_alternates_only_expand_search(query, term):
+    from app.bge import expand_terms
+    assert term in expand_terms(query)
+    assert expand_terms(f'"{query}"') == f'"{query}"'
+
+
+def test_rotational_leverage_needs_the_quantity_and_unit_together():
+    q = "Which unit expresses rotational leverage?"
+    for text, accepted in [("Torque | newton metre | N m", True),
+                           ("Torque unknown.\nWork | newton metre", False),
+                           ("Force | newton", False)]:
+        assert EvidenceEvaluator().evaluate(q, [dict(content=text, rerank_score=.99)])[1] is not accepted
+
+
+@pytest.mark.parametrize("question,text,expected", [
+    ("Which unit expresses rotational leverage?", "Torque | N\u00b7m", True),
+    ("Which unit expresses rotational leverage?", "Torque is not measured in newton metres.", False),
+    ("How long are access logs retained for?", "Access logs are retained 45 days.", True),
+    ("How long does Juniper keep access logs?", "Juniper keeps access logs but billing logs expire after 30 days.", False),
+    ("What is the TTL of access logs?", "Access logs are kept, while billing logs expire in 30 days.", False),
+])
+def test_matching_duration_or_unit_must_describe_the_requested_fact(question, text, expected):
+    row = dict(content=text, dense_score=.96, rerank_score=.97)
+    assert EvidenceEvaluator().evaluate(question, [row])[1] is not expected
+
+
+@pytest.mark.parametrize("query,term", [
+    ("How to preserve the relative order of tied entries?", "stable sort"),
+    ("What number represents an individual glyph?", "code point"),
+    ("How to unpack a fixed-length record into several names?", "sequence unpacking"),
+    ("How do I get index and element pairs during iteration?", "enumerate"),
+    ("How do I suppress a previous exception when rethrowing?", "exception chaining"),
+])
+def test_search_recovers_technical_vocabulary_without_changing_the_prompt(query, term):
+    from app.bge import expand_terms
+    assert term in expand_terms(query)
+    assert expand_terms(query + " OR alternatives") == query + " OR alternatives"
+
+
+@pytest.mark.parametrize("scope,accepted", [
+    ("retains access logs and billing logs for 45 days", True),
+    ("retains billing logs and access logs for 45 days", True),
+    ("retains access logs and deletes billing logs after 45 days", False),
+    ("retains access logs and stores billing logs for 45 days", False),
+])
+def test_shared_retention_duration_requires_a_shared_predicate(scope, accepted):
+    q = "What is the retention period for access logs?"
+    row = dict(content=f"Juniper {scope}.", dense_score=.96, rerank_score=.97)
+    assert EvidenceEvaluator().evaluate(q, [row])[1] is not accepted
