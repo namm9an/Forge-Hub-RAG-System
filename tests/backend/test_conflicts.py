@@ -71,3 +71,66 @@ def test_different_or_uncertain_experimental_conditions_are_not_conflicts(other)
     sources = [Source(id="a", document_id="a", content="Compression increases latency under load."),
                Source(id="b", document_id="b", content=other)]
     assert not conflicting_claims("Does compression affect latency under load?", sources)
+
+
+@pytest.mark.parametrize("other,expected", [
+    ("In adult mice, compound X lowers marker M.", True),
+    ("Compound X reduced marker M among adult mice.", True),
+    ("Compound X decreased marker M by 8% in adult mice.", True),
+    ("In adult mice, compound X raises marker M.", False),
+    ("In adult rats, compound X lowers marker M.", False),
+    ("Compound X lowers marker M in juvenile mice.", False),
+    ("Compound X lowers marker N in adult mice.", False),
+    ("Compound Y lowers marker M in adult mice.", False),
+    ("Compound X could lower marker M in adult mice.", False),
+])
+def test_scientific_population_and_endpoint_are_preserved(other, expected):
+    a = Source(id="a", document_id="a", content="Compound X increases marker M in adult mice.")
+    b = Source(id="b", document_id="b", content=other)
+    for pair in ([a, b], [b, a]):
+        result = conflicting_claims("Does compound X affect marker M in adult mice?", pair)
+        assert [quote for _, quote in result] == ([s.content for s in pair] if expected else [])
+
+
+@pytest.mark.parametrize("query", [
+    "Does compound X affect marker M in adult rats?",
+    "Does compound X affect marker M for adult rats?",
+    "Does marker M affect compound X in adult mice?",
+    "Does compound Y affect marker M in adult mice?",
+    "Does compound X affect marker N in adult mice?",
+])
+def test_two_matching_claims_still_need_to_match_the_requested_scope(query):
+    pair = [Source(id=v, document_id=v, content=f"Compound X {v} marker M in adult mice.")
+            for v in ("raises", "lowers")]
+    assert not conflicting_claims(query, pair)
+
+
+def test_shared_acronym_does_not_establish_agent_identity():
+    pair = [Source(id="a", document_id="a", content="Copper Blue (CB) was used. CB raises marker M."),
+            Source(id="b", document_id="b", content="Cobalt Brown (CB) was used. CB lowers marker M.")]
+    assert not conflicting_claims("Does CB affect marker M?", pair)
+
+
+def test_single_letter_agent_is_not_an_article():
+    pair = [Source(id=v, document_id=v, content=f"Agent A {v} marker M in adult mice.")
+            for v in ("raises", "lowers")]
+    assert conflicting_claims("Does agent A affect marker M in adult mice?", pair)
+    assert not conflicting_claims("Does agent B affect marker M in adult mice?", pair)
+
+
+@pytest.mark.parametrize("question,population,expected", [
+    ("Does compound X affect marker M in adult rats?", "", False),
+    ("Among adult rats, does compound X affect marker M?", "", False),
+    ("Does compound X affect marker M?", " in adult mice", True),
+    ("Does compound X affect marker M among adult mice?", " in adult mice", True),
+    ("Does compound X affect marker M for adult mice?", " in adult mice", True),
+    ("Is marker M affected by compound X in adult mice?", " in adult mice", True),
+    ("In adult mice, does compound X affect marker M?", " in adult mice", True),
+    ("Does compound X affect marker M?", "", True),
+])
+def test_broad_question_allows_a_scoped_pair_but_specific_group_requires_evidence(question, population, expected):
+    pair = [Source(id=v, document_id=v, content=f"Compound X {v} marker M{population}.")
+            for v in ("raises", "lowers")]
+    for order in (pair, pair[::-1]):
+        result = conflicting_claims(question, order)
+        assert [quote for _, quote in result] == ([s.content for s in order] if expected else [])

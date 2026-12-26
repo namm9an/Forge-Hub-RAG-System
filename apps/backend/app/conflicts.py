@@ -46,8 +46,13 @@ _QUANTITY = re.compile(
 
 def _claim(sentence):
     text = " ".join(sentence.casefold().split())
-    direction = _DIRECTION.fullmatch(text)
-    if direction and not re.search(r"\b(?:not|never|may|might|could|if|whether|no|can|does|did|unless|possibly|sometimes)\b", text):
+    # Keep the experimental group in the comparison key regardless of clause order.
+    effect = re.sub(r"^(?:in|among) ([\w -]{1,60}), (.+?)\.?$", r"\2 in \1", text)
+    effect = re.sub(r" by \d+(?:\.\d+)?(?:%| percent)(?=[ .]|$)", "", effect)
+    direction = _DIRECTION.fullmatch(effect.replace(" among ", " in "))
+    if direction and not _QUALIFIER.search(text) and not re.search(
+        r"\b(?:whether|no|does|did|possibly|sometimes|probably|would|only|suggests?|appears?)\b", text
+    ):
         subject, verb, outcome = direction.groups()
         return (f"{subject} {outcome}", ("direction", subject)), verb.startswith(("increase", "raise"))
     polarity = _POLARITY.fullmatch(text.replace(" cannot ", " can not "))
@@ -98,7 +103,15 @@ def conflicting_claims(question: str, sources: list[Source]) -> list[tuple[Sourc
     """Only compare matching subjects and units from different documents."""
     if len({s.document_id for s in sources if s.document_id}) < 2:
         return []
-    terms = set(re.findall(r"\w+", question.casefold())) - _FILLER
+    requested = set(re.findall(r"\w+", question.casefold()))
+    terms = requested - _FILLER
+    query = " ".join(question.casefold().split())
+    population = re.search(r"\b(?:in|among|for) ([\w -]+)(?:[,?.]|$)", query)
+    relation = re.search(r"\b(?:affect|raise|lower|increase|decrease|reduce)s?\b", query)
+    definitions = {}
+    for doc in sources:
+        for name, alias in re.findall(r"([\w -]{1,80}) \(([A-Z][A-Z0-9-]{1,11})\)", doc.content or ""):
+            definitions.setdefault(alias.casefold(), set()).add(name.strip().casefold())
     requested_scope = set(_SCOPE.findall(question.casefold()))
     seen = {}
     for source in sources:
@@ -109,6 +122,17 @@ def conflicting_claims(question: str, sources: list[Source]) -> list[tuple[Sourc
             if not claim:
                 continue
             key, value = claim
+            if isinstance(key[1], tuple) and key[1][0] == "direction":
+                agent = key[1][1]
+                # Keep the population in the shared key and quotes. Only constrain it when asked.
+                effect, _, group = key[0].partition(" in ")
+                if population and population[1] != group:
+                    continue
+                if relation and not re.search(rf"\b{re.escape(agent)}\b", query[:relation.start()]):
+                    continue
+                required = set(re.findall(r"\w+", effect)) - {"the"}
+                if not required <= requested or len(definitions.get(agent, ())) > 1:
+                    continue
             scope = set(_SCOPE.findall(key[0]))
             if scope and requested_scope and not scope <= requested_scope:
                 continue

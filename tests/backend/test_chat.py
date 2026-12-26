@@ -124,7 +124,7 @@ async def test_provider_done_marker_requires_explicit_completion(stream_setup, m
     from app import db
     chat, _, _, app = stream_setup
     original_client = httpx.AsyncClient
-    fragment = "Provider fragment. [Doc: raft.pdf, Page: 1, Chunk: chunk-one]"
+    fragment = "A majority is required. [Doc: raft.pdf, Page: 1, Chunk: chunk-one]"
     events = [{"choices": [{"finish_reason": None, "delta": {"content": fragment}}]}]
     if finish_reason is not None:
         events.append({"choices": [{"finish_reason": finish_reason, "delta": {}}]})
@@ -190,7 +190,7 @@ async def test_cancelling_stream_closes_provider_and_keeps_history_incomplete(st
 
     async def running(*args):
         try:
-            yield "Partial answer. "
+            yield "A majority is required. [Doc: raft.pdf, Page: 1, Chunk: chunk-one]"
             await asyncio.sleep(60)
         finally:
             closed.append(True)
@@ -203,7 +203,7 @@ async def test_cancelling_stream_closes_provider_and_keeps_history_incomplete(st
     )
     stream = response.body_iterator
     assert b"event: metadata" in await stream.__anext__()
-    assert b"Partial answer." in await stream.__anext__()
+    assert b"A majority is required." in await stream.__anext__()
     await stream.aclose()
     assert closed == [True]
     assert not db._memory_store.chat_history
@@ -319,7 +319,7 @@ async def test_nonstream_history_only_accepts_completed_provider_answers(stream_
     from app import db
     chat, _, _, app = stream_setup
     original_client = httpx.AsyncClient
-    fragment = "Provider fragment. [Doc: raft.pdf, Page: 1, Chunk: chunk-one]"
+    fragment = "A majority is required. [Doc: raft.pdf, Page: 1, Chunk: chunk-one]"
 
     def client_factory(**kwargs):
         if "transport" not in kwargs:
@@ -338,7 +338,7 @@ async def test_nonstream_history_only_accepts_completed_provider_answers(stream_
         assert result["answer"] == fragment
     else:
         assert result["generation_backend"] == "extractive_fallback"
-        assert "Provider fragment" not in result["answer"]
+        assert result["answer"].startswith("Evidence excerpts")
     assert len(db._memory_store.chat_history) == 1
     assert db._memory_store.chat_history[0]["assistant_message"] == result["answer"]
 
@@ -476,7 +476,7 @@ async def test_groq_uses_only_gemini_failover(stream_setup, monkeypatch, stream,
             return httpx.Response(200, stream=BrokenStream())
         if status != 200:
             return httpx.Response(status, text="synthetic private upstream response")
-        answer = f"{name} verified answer. {cited}"
+        answer = f"{name} says a majority is required. {cited}"
         event = {"choices": [{"delta": {"content": answer}, "finish_reason": "stop"}]}
         return httpx.Response(200, text=f"data: {json.dumps(event)}\n\ndata: [DONE]\n\n")
 
@@ -493,7 +493,7 @@ async def test_groq_uses_only_gemini_failover(stream_setup, monkeypatch, stream,
     succeeded = primary == 200 or primary in {429, 503, "timeout"} and fallback == 200
     if succeeded:
         assert response.status_code == 200
-        assert f"{expected[-1]} verified answer." in response.text
+        assert f"{expected[-1]} says a majority is required. {cited}" in response.text
         if stream:
             assert "event: complete" in response.text
         assert len(db._memory_store.chat_history) == 1
@@ -587,3 +587,46 @@ async def test_transient_failure_after_first_token_is_never_retried(monkeypatch)
     with pytest.raises(chat.ProviderHTTPError):
         await anext(tokens)
     assert len(calls) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("claim,supported", [
+    ("The sample's mass was 7 mg.", True),
+    ("The sample weighed 7 mg in Paris.", False),
+    ("The sample weighed 7 g.", False),
+    ("The sample weighed 8 mg.", False),
+    ("The sample weighed 7 mg and passed inspection.", False),
+    ("The calibration succeeded.", False),
+])
+async def test_provider_claim_is_checked_before_display_and_history(stream_setup, monkeypatch, stream, claim, supported):
+    from app import db
+    from app.config import Settings
+
+    chat, _, _, app = stream_setup
+    app.dependency_overrides[get_settings] = lambda: Settings(llm_provider="groq", groq_api_key="synthetic-key")
+    prepared = await chat._prepare_evidence()
+    source = prepared.sources[0]
+    source.content = "The Kestrel sample weighed 7 mg."
+    tag = chat.citation_tag(source)
+
+    async def provider(*args):
+        yield claim
+        yield " " + tag
+
+    monkeypatch.setattr(chat, "_provider_tokens", provider)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post("/api/chat/stream" if stream else "/api/chat",
+                                     headers={"Accept": "text/event-stream"} if stream else {},
+                                     json={"query": "What was the mass?", "session_id": "rag-stream-session"})
+    if supported:
+        assert response.status_code == 200 and "provider" in response.text
+        assert claim in response.text and tag in response.text
+        assert db._memory_store.chat_history[0]["assistant_message"] == f"{claim} {tag}"
+    else:
+        if stream:
+            assert "event: error" in response.text and "event: complete" not in response.text
+        else:
+            assert response.status_code == 503
+        assert claim not in response.text
+        assert not db._memory_store.chat_history

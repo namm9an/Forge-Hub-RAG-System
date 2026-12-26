@@ -19,7 +19,7 @@ from .config import Settings, get_settings
 from .conflicts import alternative_explanations, asks_to_compare_documents, conflicting_claims
 from .db import execute, fetch, transaction
 from .embeddings import run_reranking
-from .gating import EvidenceEvaluator, NeuralRerankUnavailable, REFUSAL_MESSAGE, get_reranker, linked_evidence, prune_and_format_context, split_into_sentences
+from .gating import NUMBER_WORDS, EvidenceEvaluator, NeuralRerankUnavailable, REFUSAL_MESSAGE, get_reranker, linked_evidence, prune_and_format_context, split_into_sentences
 from .multihop import paired_order
 from .retrieval import deduplicate_ranked_candidates, retrieve_candidates
 from .schemas import ChatHistoryResponse, ChatRequest, ChatResponse, ConfidenceLevel, Source
@@ -56,7 +56,6 @@ def citation_tag(source: Source) -> str:
     return f"[Doc: {source.filename}, Page: {source.page_number}, Chunk: {source.id}]"
 
 
-_CITATION_OPENERS = ("[Doc:", "\u3010Doc:")
 _CITATION_START = re.compile(r"[\[\u3010]Doc:")
 _CITATION_TYPOGRAPHY = str.maketrans({"\u2011": "-", "\u202f": " "})
 
@@ -89,6 +88,76 @@ def _storage_amounts(text: str):
         yield short_number or long_number, unit
 
 
+_EXTRACTIVE_HEADER = "Evidence excerpts (local extractive fallback):"
+_QUANTITY = re.compile(
+    rf"(?<!\w)([+-]?\d+(?:[.,]\d+)*|(?:{'|'.join(NUMBER_WORDS)})\b)"
+    r"\s*(%|(?:percent|(?:micro|milli|kilo)?grams?|[\u03bcu]g|mg|kg|g|(?:milli)?lit(?:er|re)s?|gallons?|ml|l|mm|cm|km|ms|seconds?|minutes?|hours?|days?|weeks?|months?|years?|credits?)\b)?"
+)
+_UNIT = {"litre": "l", "liter": "l", "millilitre": "ml", "milliliter": "ml",
+         "microgram": "ug", "\u03bcg": "ug", "milligram": "mg", "kilogram": "kg", "gram": "g"}
+_SCOPE = re.compile(r"\b(?:every|all|always|only|must|unless)\b")
+_NEGATIVE = re.compile(r"\b(?:never|cannot|not|no)\b|n['\u2019]t\b")
+_RISE = re.compile(r"\b(?:increas|rais)(?:e[sd]?|ing)\b")
+_FALL = re.compile(r"\b(?:lower(?:ed|s|ing)?|(?:decreas|reduc)(?:e[sd]?|ing))\b")
+_CONTEXT = re.compile(r"\b(?:in|on|at|from|near|among|during|within)\s+([^,;.?!]+)")
+_UNCERTAIN = re.compile(r"\b(?:may|might|could|possibly|probably|potentially)\b")
+_NAME_FIELD = re.compile(r"\b([A-Z][\w-]+)\s+([a-z]\w+)")
+_CLAUSE = re.compile(r"(?<=[.!?;])\s+|\b(?:and|but|while|whereas)\b")
+_FILLER = set("a an the and but or was is are were be been to in of for with on at by as it they that this its has have can".split())
+
+
+def _quantities(text):
+    for n, unit in _QUANTITY.findall(text):
+        if len(unit) > 2:
+            unit = unit.removesuffix("s")
+        yield str(NUMBER_WORDS.get(n, n)), _UNIT.get(unit, unit)
+
+
+def _supported_claim(claim: str, evidence: str) -> bool:
+    """Bind quantities, polarity and subject anchors to the same source sentence."""
+    if not evidence.strip():
+        return False
+    if not re.search(r"\w", claim):
+        return True
+    source = evidence.casefold()
+    text = claim.strip().casefold()
+    if claim.removeprefix(_EXTRACTIVE_HEADER + "\n").strip() == _quote_evidence(evidence).strip():
+        return True
+    words = set(re.findall(r"\w+", source))
+    # A shared field such as "access logs" must not transfer between named owners.
+    named_fields = {field for name, field in _NAME_FIELD.findall(evidence) if name.casefold() not in _FILLER}
+    if any(field in named_fields and name.casefold() not in words | _FILLER
+           for name, field in _NAME_FIELD.findall(claim)):
+        return False
+    sentences = [(line, set(re.findall(r"\w+", line))) for line in _CLAUSE.split(source)]
+    # shortcut: shared words cannot establish general entailment. Verify novel predicates separately.
+    for clause in _CLAUSE.split(re.sub(r"\b(?:because|even if|so that|during)\b", " and ", text)):
+        terms = set(re.findall(r"\w+", clause)) - _FILLER
+        if not terms:
+            continue
+        anchors = terms & words
+        for context in _CONTEXT.findall(clause):
+            anchors.update(set(re.findall(r"\w+", context)) - _FILLER)
+        if not anchors:
+            return False
+        amounts = set(_quantities(clause))
+        storage = set(_storage_amounts(clause))
+        scope = set(_SCOPE.findall(clause))
+        for sentence, sentence_words in sentences:
+            if (anchors <= sentence_words
+                    and amounts.issubset(_quantities(sentence))
+                    and storage.issubset(_storage_amounts(sentence))
+                    and scope.issubset(_SCOPE.findall(sentence))
+                    and (not _UNCERTAIN.search(sentence) or _UNCERTAIN.search(clause))
+                    and bool(_NEGATIVE.search(clause)) == bool(_NEGATIVE.search(sentence))
+                    and not (_RISE.search(clause) and _FALL.search(sentence))
+                    and not (_FALL.search(clause) and _RISE.search(sentence))):
+                break
+        else:
+            return False
+    return True
+
+
 def _canonical_answer_citations(answer: str, sources: List[Source]) -> Optional[str]:
     if answer.strip() == REFUSAL_MESSAGE:
         return answer
@@ -101,12 +170,11 @@ def _canonical_answer_citations(answer: str, sources: List[Source]) -> Optional[
         if tag is None:
             return None
         claim = answer[cursor:start]
-        amounts = set(_storage_amounts(claim))
-        if amounts and not amounts.issubset(_storage_amounts(evidence[tag])):
+        if (not parts and not re.search(r"\w", claim)) or not _supported_claim(claim, evidence[tag]):
             return None
         parts.extend((claim, tag))
         cursor = start + len(tag)
-    if not parts or any(_storage_amounts(answer[cursor:])):
+    if not parts or re.search(r"\w", answer[cursor:]):
         return None
     return "".join(parts) + answer[cursor:]
 
@@ -117,11 +185,13 @@ def valid_answer_citations(answer: str, sources: List[Source]) -> bool:
 
 
 class CitationBuffer:
-    """Hold only incomplete citation markers; ordinary provider text remains incremental."""
+    """Release one checked claim at a time, before the next provider claim arrives."""
 
     def __init__(self, sources: List[Source], limit: int):
         self.sources = sources
-        self.allowed = {citation_tag(source) for source in sources}
+        self.evidence = {citation_tag(source): source.content or "" for source in sources}
+        self.allowed = set(self.evidence)
+        self.scan = 0
         self.limit = limit
         self.pending = ""
         self.parts: List[str] = []
@@ -134,28 +204,30 @@ class CitationBuffer:
         self.pending += token
         ready = []
         while self.pending:
-            match = _CITATION_START.search(self.pending)
+            match = _CITATION_START.search(self.pending, self.scan)
             if match is None:
-                keep = max((n for marker in _CITATION_OPENERS for n in range(1, len(marker))
-                            if self.pending.endswith(marker[:n])), default=0)
-                ready.append(self.pending[:-keep] if keep else self.pending)
-                self.pending = self.pending[-keep:] if keep else ""
+                self.scan = max(0, len(self.pending) - len("[Doc:") + 1)
                 break
-            start = match.start()
-            ready.append(self.pending[:start])
-            self.pending = self.pending[start:]
-            tag = _known_citation(self.pending, 0, self.allowed)
+            start = self.scan = match.start()
+            tag = _known_citation(self.pending, start, self.allowed)
             if tag is None:
-                prefix = self.pending[1:].translate(_CITATION_TYPOGRAPHY)
-                if len(self.pending) <= 1024 and any(
+                prefix = self.pending[start + 1:].translate(_CITATION_TYPOGRAPHY)
+                if len(prefix) <= 1024 and any(
                     allowed[1:-1].translate(_CITATION_TYPOGRAPHY).startswith(prefix) for allowed in self.allowed
                 ):
                     break
                 raise ProviderOutputError("invalid_citation")
-            ready.append(tag)
-            self.pending = self.pending[len(tag):]
+            claim = self.pending[:start]
+            if not self.parts and not ready and not re.search(r"\w", claim):
+                raise ProviderOutputError("missing_claim")
+            if not _supported_claim(claim, self.evidence[tag]):
+                raise ProviderOutputError("unsupported_claim")
+            ready.extend((claim, tag))
+            self.pending = self.pending[start + len(tag):]
+            self.scan = 0
         emitted = "".join(ready)
-        self.parts.append(emitted)
+        if emitted:
+            self.parts.append(emitted)
         return emitted
 
     def finish(self) -> str:
@@ -192,7 +264,7 @@ def _quote_evidence(text: str) -> str:
 
 def _local_synthesize_grounded(sources: List[Source], max_chars: int = 16000) -> str:
     """An explicitly extractive fallback, not a substitute for provider-quality evaluation."""
-    answer = "Evidence excerpts (local extractive fallback):"
+    answer = _EXTRACTIVE_HEADER
     initial = len(answer)
     for source in sources:
         excerpt = _quote_evidence(source.content or "")
@@ -594,10 +666,11 @@ async def _prepare_evidence(req: ChatRequest, settings: Settings, principal: Pri
         heading = "Different interpretations. The second source offers an alternative explanation. These claims may be compatible."
     if conflict:
         sources = [source for source, _ in conflict]
-        answer = heading + "\n" + "\n".join(
+        quotes = "\n".join(
             f"{_quote_evidence(sentence)} {citation_tag(source)}" for source, sentence in conflict
         )
-        if len(answer) > settings.max_answer_chars or not valid_answer_citations(answer, sources):
+        answer = heading + "\n" + quotes
+        if len(answer) > settings.max_answer_chars or not valid_answer_citations(quotes, sources):
             return PreparedEvidence(session_record_id, started, retrieval_ms, search_query, ConfidenceLevel.LOW, True, [], [])
         return PreparedEvidence(
             session_record_id, started, retrieval_ms, search_query, ConfidenceLevel.AMBIGUOUS, False, sources, [], answer,
@@ -734,7 +807,7 @@ async def chat_stream(
                     raise
                 except Exception as exc:
                     logger.warning("Provider stream failed ({}); partial={}", type(exc).__name__, emitted)
-                    if emitted:
+                    if emitted or validator.size:
                         raise ProviderOutputError("generation_incomplete") from exc
                     if groq:
                         raise ProviderOutputError("generation_unavailable") from exc
