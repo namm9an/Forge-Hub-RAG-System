@@ -3,7 +3,7 @@
 Clients must use the authenticated API contract. The desktop workspace is maintained on the separate frontend-forgehub branch.
 
 Use Python 3.15.3. The Windows x64 lock was verified with the local PostgreSQL integration suite.
-The earlier Python locks describe rollback environments for the previous code.
+The Python 3.14 lock is a compatibility snapshot for the same PDF parser. Full verification targets Python 3.15.3.
 Other platforms resolve `requirements.txt` and run the backend tests.
 
 ```powershell

@@ -7,7 +7,7 @@ Forge Hub answers questions over PDFs with page-level citations. It combines BGE
 [![Next.js](https://img.shields.io/badge/Next.js-14-black.svg)](https://nextjs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.5-blue.svg)](https://typescriptlang.org)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-19%20%2B%20pgvector-336791.svg)](https://github.com/pgvector/pgvector)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 
 ---
 
@@ -26,7 +26,7 @@ Forge Hub combines exact keyword matches with semantic search. It checks whether
 ```mermaid
 flowchart TD
     subgraph Ingestion ["1. Document Ingestion & Storage"]
-        PDF["Technical Document (PDF)"] --> Parser["Layout & Text Extractor (pdfplumber / pypdf)"]
+        PDF["Technical Document (PDF)"] --> Parser["Layout & Text Extractor (PyMuPDF / pypdf)"]
         Parser --> Chunker["Token-Aware Recursive Chunker\n(Max 350 tokens, 50 overlap, sentence boundaries)"]
         Chunker --> Embedder["BGE-M3 (1,024-dim normalized)"]
         Chunker --> DB_Text[("PostgreSQL 19\nGIN Index on content_tsv")]
@@ -129,6 +129,12 @@ for production migration/runtime identities and model warmup.
 cp .env.example .env
 ```
 
+### Local passkey sessions
+
+For the localhost passkey issuer on the frontend branch, set AUTH_ISSUER=fh-f2-preview and AUTH_AUDIENCE=fh-local. Configure AUTH_PUBLIC_KEY with its RSA public PEM. Set FORGE_PASSKEY_DIR to the same absolute path as the frontend. Its default here is ~/.forge-hub/local-preview. Give the backend read access to accounts.sqlite. Keep the private signing key with the issuer.
+
+The API checks the session registry for every authenticated preview request. Sign in again after upgrading. Revocation blocks future requests, including requests from other workers. A running stream can finish. Workspace ownership checks apply to every role. The production API refuses the preview issuer. External identity providers must enforce their own account lifecycle and revocation policies.
+
 ### 2. Start PostgreSQL
 
 ```bash
@@ -157,6 +163,14 @@ uvicorn app.main:create_app --factory --reload --port 8000
 ```
 * API Root: `http://localhost:8000`
 * Interactive Documentation: `http://localhost:8000/docs`
+
+#### PDF processing
+
+Each API process has two PDF worker slots. Each document runs in a fresh isolated interpreter. This keeps MuPDF off API threads and limits the lifetime of native parser state. Workers receive PDF bytes over stdin and return page text over stdout. The API retains the tokenizer, embedding model, reranker, database connections and provider credentials. Process separation is not an OS sandbox.
+
+An occupied pool returns HTTP 503 with a retry hint. A crash or the 60-second per-file timeout returns 503 and releases the slot after the child exits. No partial batch is indexed. The independent pypdf fallback runs under the same deadline and page and character limits. Image-only scans still require OCR outside Forge Hub. Use one API process on memory-constrained machines because each additional process has its own model and worker limits.
+
+Existing documents retain their stored passages, vectors and page citations. Only new uploads use the new extractor. To compare extraction versions, upload the original PDF to a separate workspace. This upgrade does not require a vector migration.
 
 ### 4. Launch the frontend prototype
 
@@ -210,4 +224,6 @@ The protocol tests start a temporary loopback server. Neural retrieval tests use
 
 ## License
 
-This project is licensed under the [MIT License](LICENSE).
+The combined Forge Hub application on this branch uses PyMuPDF under the [GNU Affero General Public License v3](LICENSE). The [original MIT notice](LICENSE-MIT) remains with the previously MIT-licensed code. Other dependencies retain their respective licenses.
+
+On 27 December 2026 Forge Hub changed PDF extraction to isolated PyMuPDF workers with pypdf fallback. Before distributing a build or offering a modified version over a network, provide the corresponding source for the exact running version, including build and installation scripts, and a prominent source link for remote users. Keep credentials, private documents and local account data out of source distributions. See [PyMuPDF licensing](https://pymupdf.readthedocs.io/en/latest/about.html) for licensing options.
