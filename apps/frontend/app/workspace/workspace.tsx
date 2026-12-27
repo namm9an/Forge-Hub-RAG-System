@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
+import { Account } from './account';
+import { authenticate, exchange } from '@/lib/passkey';
 import { ArrowUp, FileText, Plus, Square, X, Trash2, ArrowDown, BookOpen } from 'lucide-react';
 import { ApiError, citations, workspaceApi, type Citation, type Turn } from '@/lib/workspace';
 import type { DocumentInfo } from '@/lib/api';
@@ -25,6 +27,9 @@ export default function Workspace({ passkeys }: { passkeys: boolean }) {
   const pointer = useRef(sessionKey);
   const [verifying, setVerifying] = useState(false);
   const [session, setSession] = useState('');
+  const [login, setLogin] = useState<{ token: string; keyId: string }>();
+  const loginToken = login?.token;
+  const recovery = useRef<HTMLInputElement>(null);
   const token = useRef('');
   const [expired, setExpired] = useState(false);
   const [busy, setBusy] = useState('');
@@ -86,7 +91,21 @@ export default function Workspace({ passkeys }: { passkeys: boolean }) {
     }
   }, [draft, session]);
 
-  function clear() {
+  async function endLogin() {
+    try {
+      if (loginToken) await exchange('logout', loginToken);
+      setError('');
+    } catch {
+      setError(
+        'Signed out on this device. Server revocation could not be confirmed. Sign in again and use Sign out everywhere.'
+      );
+    } finally {
+      clear();
+    }
+  }
+  function clear(keepLogin = false) {
+    if (!keepLogin) setLogin(undefined);
+    setExpired(false);
     setSession('');
     setDocs([]);
     setTurns([]);
@@ -102,8 +121,11 @@ export default function Workspace({ passkeys }: { passkeys: boolean }) {
   }
   function handleError(e: unknown) {
     if (e instanceof ApiError && (e.status === 401 || e.sessionUnavailable)) {
-      clear();
-      setExpired(e.status === 404);
+      clear(e.sessionUnavailable);
+      if (e.sessionUnavailable) {
+        sessionStorage.removeItem(pointer.current);
+        setExpired(true);
+      }
       if (e.status === 401 && access.current) access.current.value = '';
     }
     setError(
@@ -153,18 +175,26 @@ export default function Workspace({ passkeys }: { passkeys: boolean }) {
     setSelection(null);
     setUncertain(false);
   }
-  async function signIn(register: boolean) {
+  async function signIn(action: 'login' | 'register' | 'recover') {
     if (verifying || busy) return;
     setVerifying(true);
     setError('');
     try {
-      const { authenticate } = await import('@/lib/passkey');
-      const { token: credential, subject } = await authenticate(register);
+      const code = action === 'recover' ? (recovery.current?.value.trim() ?? '') : '';
+      if (action === 'recover' && !code) {
+        setError('Enter an offline recovery code.');
+        return;
+      }
+      const { token: credential, subject, keyId } = await authenticate(action, code);
+      if (recovery.current) recovery.current.value = '';
       pointer.current = sessionKey + '.' + subject;
+      setLogin({ token: credential, keyId });
       connect(credential);
-    } catch {
+    } catch (e) {
       setError(
-        'Passkey verification did not finish. Try again or create a passkey on this device.'
+        e instanceof Error && e.name === 'Error'
+          ? e.message
+          : 'Passkey verification did not finish. Try again.'
       );
     } finally {
       setVerifying(false);
@@ -174,7 +204,7 @@ export default function Workspace({ passkeys }: { passkeys: boolean }) {
     if (active.current) return;
     token.current = credential ?? access.current!.value.trim();
     void run('Connecting…', async (api, job) => {
-      let id = expired ? null : sessionStorage.getItem(pointer.current);
+      let id = sessionStorage.getItem(pointer.current);
       if (id) await api.refresh(id);
       else {
         id = await api.create();
@@ -192,7 +222,7 @@ export default function Workspace({ passkeys }: { passkeys: boolean }) {
       await api.reset(session);
       if (job !== active.current) return;
       sessionStorage.removeItem(pointer.current);
-      clear();
+      await endLogin();
     });
   }
   function changeDocuments(files: File[], remove?: DocumentInfo) {
@@ -383,16 +413,26 @@ export default function Workspace({ passkeys }: { passkeys: boolean }) {
             <button className="reset" disabled={!!busy} onClick={reset}>
               Reset
             </button>
-            <button
-              disabled={!!busy}
-              onClick={() => {
-                clear();
-                setError('');
-              }}
-            >
-              Sign out
-            </button>
           </>
+        )}
+        {login && (
+          <Account
+            keyId={login.keyId}
+            token={login.token}
+            disabled={!!busy || verifying}
+            closeSession={() => {
+              clear();
+              setError('');
+            }}
+          />
+        )}
+        {(session || loginToken) && (
+          <button
+            disabled={!!busy || verifying}
+            onClick={() => void run('Signing out...', endLogin)}
+          >
+            Sign out
+          </button>
         )}
       </header>
       {!session ? (
@@ -406,13 +446,14 @@ export default function Workspace({ passkeys }: { passkeys: boolean }) {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
-                void signIn(false);
+                if (loginToken) connect(loginToken);
+                else void signIn('login');
               }}
             >
               <h2>Open your workspace</h2>
               <p className="note">
-                Use your device to sign in. Your question and relevant passages go to Groq when you
-                ask.
+                Use your device to sign in. When generating an answer, the configured provider
+                receives your question, relevant chat history and selected passages.
               </p>
               {error && <p role="alert">{error}</p>}
               <button className="solid" disabled={!!busy || verifying}>
@@ -421,17 +462,51 @@ export default function Workspace({ passkeys }: { passkeys: boolean }) {
                     ? 'Verifying…'
                     : expired
                       ? 'Start a new workspace'
-                      : 'Sign in with a passkey')}
+                      : loginToken
+                        ? 'Retry connection'
+                        : 'Sign in with a passkey')}
               </button>
-              <button
-                type="button"
-                className="under"
-                style={{ display: 'block', marginTop: 12 }}
-                disabled={!!busy || verifying}
-                onClick={() => void signIn(true)}
-              >
-                Create a passkey
-              </button>
+              {!loginToken && (
+                <>
+                  <button
+                    type="button"
+                    className="under"
+                    style={{ display: 'block', marginTop: 12 }}
+                    disabled={!!busy || verifying}
+                    onClick={() => void signIn('register')}
+                  >
+                    Create a passkey
+                  </button>
+                  <details>
+                    <summary>Lost your passkey?</summary>
+                    <p>
+                      Try a backup passkey first. A recovery code replaces all old keys and signs
+                      out every device. Generate new codes in Account afterward.
+                    </p>
+                    <label htmlFor="recovery">Offline recovery code</label>
+                    <input
+                      id="recovery"
+                      type="password"
+                      autoComplete="off"
+                      ref={recovery}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          void signIn('recover');
+                        }
+                      }}
+                      maxLength={48}
+                    />
+                    <button
+                      type="button"
+                      disabled={!!busy || verifying}
+                      onClick={() => void signIn('recover')}
+                    >
+                      Recover with a new passkey
+                    </button>
+                  </details>
+                </>
+              )}
             </form>
           ) : (
             <form

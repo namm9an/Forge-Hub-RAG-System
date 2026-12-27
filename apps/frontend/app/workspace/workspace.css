@@ -390,3 +390,33 @@
     font-size: 42px;
   }
 }
+.workspace dialog.account {
+  padding: 28px;
+  overflow-y: auto;
+  width: min(100%, 480px);
+}
+.workspace .account fieldset {
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+.workspace .account h3,
+.workspace .entry details,
+.workspace .account section {
+  border-top: var(--rule);
+  padding-top: 16px;
+  margin-top: 20px;
+}
+.workspace .account code {
+  display: block;
+  font-size: 14px;
+  margin: 8px 0;
+}
+.workspace .account button {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  margin-right: 12px;
+}
+.workspace .entry summary {
+  cursor: pointer;
+}
