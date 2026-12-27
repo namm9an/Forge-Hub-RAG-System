@@ -113,6 +113,46 @@ def _quantities(text):
         yield str(NUMBER_WORDS.get(n, n)), _UNIT.get(unit, unit)
 
 
+_PASSIVE_AGENT = re.compile(r"\b(?:is|are|was|were|been)\s+(?:not\s+)?(\w+)\s+by\s+")
+_RELATION_FILLER = _FILLER | {"does", "did", "not"}
+
+
+def _relation_phrase(clause: str) -> str:
+    """Keep predicate and argument order, normalizing supported paraphrases."""
+    clause = re.sub(r"^\s*\w+ says\s+", "", clause)
+    clause = re.sub(r"^\s*during\s+([^,;.?!]+),\s*(.+)$", r"\2 during \1", clause)
+    if match := _PASSIVE_AGENT.search(clause):
+        clause = f"{clause[match.end():]} {match[1]} {clause[:match.start()]}"
+    clause = re.sub(r"['\u2019]s\b", "", clause)
+    clause = re.sub(r"\b(?:weight|mass)\b", "weighed", clause)
+    clause = re.sub(r"\b(?:expire after|kept for|retained for)\b", "retained", clause)
+    clause = _RISE.sub("increase", _FALL.sub("decrease", clause))
+    # Unit and magnitude equivalence are checked separately against this same sentence.
+    clause = _STORAGE.sub(lambda m: m[1] or m[3], clause)
+    clause = _QUANTITY.sub(lambda m: str(NUMBER_WORDS.get(m[1], m[1])) + " ", clause)
+    terms = " ".join(word for word in re.findall(r"\w+", clause) if word not in _RELATION_FILLER)
+    return f" {terms} "  # Preserve word boundaries in contiguous phrase matches.
+
+
+def _evidence_clauses(source: str):
+    """Read a ruled table as row label, column heading and corresponding value."""
+    if " | " not in source:
+        yield from _CLAUSE.split(source)
+        return
+    header = None
+    for line in source.splitlines():
+        cells = [value.strip() for value in line.split(" | ")]
+        if len(cells) == 1:
+            header = None
+            yield from _CLAUSE.split(line)
+        elif header is None:
+            header = cells
+        elif cells[0] and len(cells) <= len(header):
+            for label, value in zip(header[1:], cells[1:]):
+                if label and value:
+                    yield f"{cells[0]} {label} {value}"
+
+
 def _supported_claim(claim: str, evidence: str) -> bool:
     """Bind quantities, polarity and subject anchors to the same source sentence."""
     if not evidence.strip():
@@ -129,9 +169,9 @@ def _supported_claim(claim: str, evidence: str) -> bool:
     if any(field in named_fields and name.casefold() not in words | _FILLER
            for name, field in _NAME_FIELD.findall(claim)):
         return False
-    sentences = [(line, set(re.findall(r"\w+", line))) for line in _CLAUSE.split(source)]
-    # shortcut: shared words cannot establish general entailment. Verify novel predicates separately.
-    for clause in _CLAUSE.split(re.sub(r"\b(?:because|even if|so that|during)\b", " and ", text)):
+    sentences = [(line, set(re.findall(r"\w+", line)), _relation_phrase(line)) for line in _evidence_clauses(source)]
+    # Skipping words can transfer a predicate to another subject in the same sentence.
+    for clause in _CLAUSE.split(re.sub(r"\b(?:because|even if|so that)\b", " and ", text)):
         terms = set(re.findall(r"\w+", clause)) - _FILLER
         if not terms:
             continue
@@ -143,8 +183,10 @@ def _supported_claim(claim: str, evidence: str) -> bool:
         amounts = set(_quantities(clause))
         storage = set(_storage_amounts(clause))
         scope = set(_SCOPE.findall(clause))
-        for sentence, sentence_words in sentences:
+        relation = _relation_phrase(clause)
+        for sentence, sentence_words, source_phrase in sentences:
             if (anchors <= sentence_words
+                    and relation in source_phrase
                     and amounts.issubset(_quantities(sentence))
                     and storage.issubset(_storage_amounts(sentence))
                     and scope.issubset(_SCOPE.findall(sentence))
