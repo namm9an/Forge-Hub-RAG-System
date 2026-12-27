@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     environment: Literal["development", "test", "production"] = "development"
     storage_mode: Literal["postgres", "memory"] = "postgres"
     auth_public_key: Optional[str] = Field(default=None, description="Trusted issuer RSA public PEM; never a private signing key")
+    forge_passkey_dir: Path = Field(default_factory=lambda: Path.home() / ".forge-hub" / "local-preview")
     auth_issuer: Optional[str] = None
     auth_audience: Optional[str] = None
     auth_max_token_lifetime_seconds: int = Field(default=3600, ge=60, le=86400)
