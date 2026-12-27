@@ -1,21 +1,19 @@
 from bisect import bisect_right
+import asyncio
 import hashlib
-import io
-import math
 import re
 import unicodedata
 from typing import List, Optional, Tuple
 from uuid import UUID
 
-import pdfplumber
-from pypdf import PdfReader
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile
 from loguru import logger
 
 from .auth import Principal, require_user
 from .config import get_settings, Settings
 from .db import execute, fetch, fetchval, transaction
-from .embeddings import _as_pgvector, _embed_texts, _index_text, get_model, get_model_async, run_blocking
+from .embeddings import _as_pgvector, _embed_texts, _index_text, get_model, get_model_async
+from .pdf_pool import extract_pdf as _extract_pdf
 from .schemas import DocumentsResponse, DocumentInfo
 from .sessions import authorize_session
 
@@ -101,95 +99,6 @@ def recursive_token_chunk(text: str, max_tokens: int = 350, overlap_tokens: int 
             next_index, next_char = consumed, end_char
         start_index, start_char = next_index, next_char
     return chunks
-
-
-def _full_ruled_table(table):
-    left, top, right, bottom = table.bbox
-    cell_area = sum((x1 - x0) * (y1 - y0) for x0, y0, x1, y1 in table.cells)
-    return (len(table.rows) >= 2 and len(table.columns) >= 2
-            and math.isclose(cell_area, (right - left) * (bottom - top)))
-
-
-def _extract_page_text(page, *, x_tolerance=3.0):
-    # shortcut: handle clearly ruled tables with bounded geometry; review
-    # layout detection separately for borderless or drawing-heavy pages.
-    if not 4 <= len(page.edges) <= 256:
-        return page.extract_text(use_text_flow=True, x_tolerance=x_tolerance) or ""
-    tables = [table for table in page.find_tables() if _full_ruled_table(table)]
-    if not tables:
-        return page.extract_text(use_text_flow=True, x_tolerance=x_tolerance) or ""
-
-    def table_index(char):
-        x = (char["x0"] + char["x1"]) / 2
-        y = (char["top"] + char["bottom"]) / 2
-        return next((index for index, (left, top, right, bottom) in enumerate(boxes)
-                     if left <= x < right and top <= y < bottom), None)
-
-    boxes = [table.bbox for table in tables]
-    blocks, prose, emitted = [], [], set()
-    for char in page.chars:
-        index = table_index(char)
-        if index is None:
-            prose.append(char)
-        elif index not in emitted:
-            if prose:
-                blocks.append(pdfplumber.utils.extract_text(prose, use_text_flow=True, x_tolerance=x_tolerance))
-                prose.clear()
-            for row in tables[index].extract():
-                cells = [" ".join(cell.split()) if cell else "" for cell in row]
-                while cells and not cells[-1]:
-                    cells.pop()
-                if cells:
-                    blocks.append(" | ".join(cells))
-            emitted.add(index)
-    if prose:
-        blocks.append(pdfplumber.utils.extract_text(prose, use_text_flow=True, x_tolerance=x_tolerance))
-    return "\n".join(block for block in blocks if block)
-
-
-def _extract_pdf(file_bytes: bytes, settings: Settings):
-    max_pages = getattr(settings, "max_pages_per_document", 500)
-    max_chars = getattr(settings, "max_extracted_chars", 2_000_000)
-
-    def collect(pages, extract_text):
-        if len(pages) > max_pages:
-            raise HTTPException(status_code=413, detail="PDF page limit exceeded")
-        extracted, total_chars = [], 0
-        for number, page in enumerate(pages, start=1):
-            # PostgreSQL text cannot store NUL. Keep adjacent tokens separated.
-            text = (extract_text(page) or "").replace("\x00", " ")
-            total_chars += len(text)
-            if total_chars > max_chars:
-                raise HTTPException(status_code=413, detail="PDF extracted text limit exceeded")
-            if text.strip():
-                extracted.append((number, text))
-        return extracted, len(pages)
-
-    def extract_and_release(page):
-        # Keep text only. PDFPlumber otherwise caches each page's full layout until the file closes.
-        try:
-            return _extract_page_text(page, x_tolerance=settings.pdf_x_tolerance)
-        finally:
-            page.close()
-
-    try:
-        with pdfplumber.open(io.BytesIO(file_bytes)) as pdf:
-            result = collect(pdf.pages, extract_and_release)
-            if result[0]:
-                return result
-    except HTTPException:
-        raise
-    except Exception:
-        logger.debug("Primary PDF extractor could not parse the document")
-    try:
-        result = collect(PdfReader(io.BytesIO(file_bytes)).pages, lambda page: page.extract_text())
-    except HTTPException:
-        raise
-    except Exception as exc:
-        raise HTTPException(status_code=422, detail="Corrupt or unreadable PDF") from exc
-    if not result[0]:
-        raise HTTPException(status_code=422, detail="PDF contains no extractable text")
-    return result
 
 
 def _last_section_heading(text):
@@ -342,7 +251,7 @@ async def upload_documents(
             token_budget = min(settings.chunk_size_tokens, int(getattr(model, "max_seq_length", settings.chunk_size_tokens)))
             prepared = []
             for filename, content in inputs:
-                prepared.append(await run_blocking(_prepare_pdf, content, filename, settings, tokenizer, token_budget))
+                prepared.append(await asyncio.to_thread(_prepare_pdf, content, filename, settings, tokenizer, token_budget))
         except HTTPException:
             raise
         except Exception as exc:

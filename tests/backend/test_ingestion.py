@@ -2,7 +2,6 @@
 
 
 import asyncio
-from contextlib import nullcontext
 import io
 import json
 import threading
@@ -327,40 +326,41 @@ def test_pdf_resource_limits_stop_processing(monkeypatch, limit):
     from app.config import get_settings
 
     settings = get_settings().model_copy(update={"max_pages_per_document": 1, "max_extracted_chars": 3})
-    page = SimpleNamespace(edges=[], extract_text=lambda **options: "more than three characters", close=lambda: None)
-    pages = [page, page] if limit == "pages" else [page]
-    monkeypatch.setattr(documents.pdfplumber, "open", lambda *args: nullcontext(SimpleNamespace(pages=pages)))
+    pages = ["a", "b"] if limit == "pages" else ["more than three characters"]
     with pytest.raises(HTTPException) as error:
-        documents._extract_pdf(b"%PDF-synthetic", settings)
+        documents._extract_pdf(make_pdf(pages), settings)
     assert error.value.status_code == 413
 
 
 def test_pdf_prose_uses_configured_spacing(monkeypatch):
+    import pymupdf
+
+    from app import pdf_extract
     from app import documents
     from app.config import get_settings
 
-    def extract_text(*, use_text_flow, x_tolerance):
-        assert use_text_flow
-        return f"spacing {x_tolerance}"
-
-    closed = []
-    page = SimpleNamespace(edges=[], extract_text=extract_text, close=lambda: closed.append(True))
-    monkeypatch.setattr(documents.pdfplumber, "open", lambda *args: nullcontext(SimpleNamespace(pages=[page])))
+    with pymupdf.open() as pdf:
+        page = pdf.new_page()
+        page.insert_text((50, 100), "rate", fontsize=10)
+        right = 50 + pymupdf.get_text_length("rate", fontsize=10)
+        page.insert_text((right + 1.75, 100), "limit always", fontsize=10)
+        raw = pdf.tobytes()
     settings = get_settings().model_copy(update={"pdf_x_tolerance": 2.0})
-    assert documents._extract_pdf(b"%PDF-synthetic", settings) == ([(1, "spacing 2.0")], 1)
-    assert closed == [True]
+    assert documents._extract_pdf(raw, settings) == ([(1, "ratelimit always")], 1)
+    opened = pymupdf.open(stream=raw, filetype="pdf")
+    monkeypatch.setattr(pymupdf, "open", lambda **kwargs: opened)
+    assert pdf_extract.extract_pdf(raw, 1, 100, 1.5) == ([(1, "rate limit always")], 1)
+    assert opened.is_closed
 
 
 @pytest.mark.parametrize("fallback", [False, True])
 def test_pdf_nul_bytes_are_separators_before_indexing(monkeypatch, fallback):
-    from app import documents
-    from app.config import get_settings
+    from app import pdf_extract
 
     page = SimpleNamespace(edges=[], extract_text=lambda **kwargs: "rate\x00limit", close=lambda: None)
-    primary = SimpleNamespace(pages=[] if fallback else [page])
-    monkeypatch.setattr(documents.pdfplumber, "open", lambda *_: nullcontext(primary))
-    monkeypatch.setattr(documents, "PdfReader", lambda *_: SimpleNamespace(pages=[page]))
-    assert documents._extract_pdf(b"%PDF-test", get_settings()) == ([(1, "rate limit")], 1)
+    monkeypatch.setattr(pdf_extract, "_page_text", lambda *_: "" if fallback else "rate\x00limit")
+    monkeypatch.setattr(pdf_extract, "PdfReader", lambda *_: SimpleNamespace(pages=[page]))
+    assert pdf_extract.extract_pdf(make_pdf(["hello"]), 1, 100, 1.5) == ([(1, "rate limit")], 1)
 
 
 def test_two_column_pdf_keeps_continuation_sentences_together(pdf_bytes):
@@ -526,17 +526,19 @@ async def test_rejected_document_formats_leave_no_session_or_content(authenticat
     ("501-pages", 413, "PDF page limit exceeded"),
 ])
 async def test_real_pdf_rejection_profiles(authenticated_app, pdf_bytes, kind, status, detail):
-    from PIL import Image, ImageDraw
+    import pymupdf
     from pypdf import PdfReader, PdfWriter
 
     from app import db
 
     output = io.BytesIO()
     if kind == "scanned":
-        image = Image.new("RGB", (1240, 1754), "white")
-        ImageDraw.Draw(image).text((100, 100), "Scanned inventory record", fill="black")
-        image.save(output, format="PDF", resolution=150)
-        content = output.getvalue()
+        with pymupdf.open() as original, pymupdf.open() as scan:
+            text = original.new_page(width=595, height=842)
+            text.insert_text((48, 48), "Scanned inventory record")
+            page = scan.new_page(width=595, height=842)
+            page.insert_image(page.rect, pixmap=text.get_pixmap(dpi=150))
+            content = scan.tobytes(deflate=True)
     elif kind == "encrypted":
         writer = PdfWriter(clone_from=PdfReader(io.BytesIO(pdf_bytes)))
         writer.encrypt("fixture-password", algorithm="AES-256")
@@ -664,3 +666,21 @@ async def test_concurrent_deletes_and_reupload_preserve_only_the_new_document(au
         assert db._memory_store.sessions["ingestion-session"]["total_documents"] == 1
         assert {row["document_id"] for row in db._memory_store.chunks.values()} == {new_id}
         assert set(db._memory_store.embeddings) == set(db._memory_store.chunks)
+
+
+@pytest.mark.asyncio
+async def test_crashed_parser_leaves_no_partial_upload_and_recovers(authenticated_app, pdf_bytes, tmp_path, monkeypatch):
+    from app import db, pdf_pool
+
+    crash = tmp_path / "crash.py"
+    crash.write_text("import os; os._exit(7)", encoding="utf-8")
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=authenticated_app), base_url="http://test") as client:
+        with monkeypatch.context() as patch:
+            patch.setattr(pdf_pool, "WORKER", crash)
+            failed = await upload(client, pdf_bytes)
+        assert failed.status_code == 503
+        assert not db._memory_store.documents
+        assert not db._memory_store.chunks
+        assert not db._memory_store.embeddings
+        assert (await upload(client, pdf_bytes)).status_code == 200
+        assert len(db._memory_store.documents) == 1
