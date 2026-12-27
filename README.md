@@ -166,6 +166,8 @@ uvicorn app.main:create_app --factory --reload --port 8000
 
 ### 4. Launch the frontend
 
+See [Account security](apps/frontend/ACCOUNT_SECURITY.md) for local passkeys, first Owner setup, recovery, session revocation and public deployment prerequisites.
+
 Use Node.js 26.15.1 LTS and npm 12.2.3 from the repository root. This frontend uses React 19, Next.js 16 and Tailwind CSS 4. The API and database setup depends on the backend branch you run alongside this frontend.
 
 ```bash
