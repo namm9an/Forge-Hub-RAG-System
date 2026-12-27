@@ -326,8 +326,8 @@ const stages = [
   ],
   [
     'Reranking',
-    'BGE-reranker-v2-m3',
-    'The cross-encoder finds the overlap. The 96% test reused camera sites. The 71% test held them out.',
+    'Qwen3-Reranker-0.6B',
+    'Qwen3 ranks passages by relevance. The key detail here is which camera sites the model had seen during training.',
   ],
 ];
 function Inside({

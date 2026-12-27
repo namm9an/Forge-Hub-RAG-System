@@ -174,7 +174,7 @@ export function mountMotion(root: HTMLElement) {
           numbers.forEach(
             (n, i) =>
               (n.textContent = (Number(saved[i]) * (1 - (1 - t) ** 3)).toFixed(
-                saved[i].includes('.') ? 2 : 0
+                saved[i].split('.')[1]?.length ?? 0
               ))
           );
           if (t < 1) frame = requestAnimationFrame(count);

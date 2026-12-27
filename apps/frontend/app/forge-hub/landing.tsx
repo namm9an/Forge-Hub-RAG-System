@@ -27,7 +27,7 @@ function Photo({ name, wide = false }: { name: keyof typeof photoHeights; wide?:
   );
 }
 
-const results = 'https://github.com/namm9an/Forge-Hub-RAG-System/blob/main/results/RAG_RESULTS.md';
+const results = 'https://github.com/namm9an/Forge-Hub-RAG-System/blob/ce195c7d9b3263c589b86831140f22a34950779c/results/RESULTS.md';
 export default function Landing() {
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => mountMotion(root.current!), []);
@@ -82,30 +82,30 @@ export default function Landing() {
           <div className="resultIntro">
             <h2>Did the right passages surface?</h2>
             <p>
-              We marked the evidence each question needed, then measured how much appeared in the
-              first five results.
+              We checked whether Forge Hub found every passage needed to answer a question,
+              before it wrote a single word.
             </p>
           </div>
           <ol>
             <li>
               <Photo name="pages" />
-              <span className="measure">88.85</span>%
-              <small>Average evidence coverage for 130 questions about Python.</small>
+              <span className="measure">97.5</span>%
+              <small>Search found all required passages for 195 of 200 HotpotQA questions.</small>
             </li>
             <li>
               <Photo name="lens" />
-              <span className="measure">81.82</span>%
+              <span className="measure">95</span>%
               <small>
-                27 of 33 questions about caching and measurement standards had the evidence they
-                needed.
+                After reranking and selection, the top five passages still held all the evidence
+                for 190 of those 200 questions.
               </small>
             </li>
             <li>
               <Photo name="ribbon" />
-              <span className="measure">58</span> of 70 pairs
+              <span className="measure">66</span> of 70 pairs
               <small>
-                With technical search terms added, both wordings found all the evidence in 58 pairs,
-                up from 54.
+                In a separate test, both wordings of a question found all the evidence in 66 pairs.
+                After filtering, 60 pairs still had it.
               </small>
             </li>
           </ol>
