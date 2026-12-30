@@ -52,30 +52,6 @@ The local API indexed five complete PDFs across three sessions, covering 257 pag
 
 The two rewording misses involved grouping tasks by difficulty and excluding draws from a win rate. Manual review found the same claim on another page for the missed comparison and the additional model-size question. We retained the original page labels. These checks measure retrieved evidence and refusals. They do not measure the accuracy of generated answers or general scientific contradiction detection.
 
-A separate integration test uses two documents with different return periods. It requires both citations, an ambiguous answer and exclusion of a third document from a different session.
-
-### Local generation check
-
-With a local Qwen3.5 0.8B model and a synthetic two-page PDF, one regular response and one streamed response contained the correct fact and exact citation. A third, unsupported question was refused. All three exchanges were saved. Earlier attempts missed citations or refused a supported question. The successful run used revised instructions and rephrased one question. This checks the response paths with one local model. Hosted providers were outside this test.
-
-## BGE evidence checks
-
-With BGE-M3 and BGE reranker v2-m3, the local API indexed synthetic PDFs in
-PostgreSQL and returned extracts or refused. All 48 requests used the BGE
-reranker. FlashRank supplied the evidence scores. These checks measure
-retrieval and refusal behavior without a generation provider.
-
-| Synthetic cases | Evidence recovered | Unsupported questions refused |
-|---|---:|---:|
-| Threshold development, 20 answerable and 10 unsupported | 23 of 26 labeled facts | 10 of 10 |
-| Fresh check, six questions with two wordings each and six unsupported | 11 of 12 questions with the required source and fact | 6 of 6 |
-
-On the development cases, increasing the dense threshold from 0.35 to 0.55
-raised average context precision from 43.08% to 85% and refusals from nine
-to ten. It also cost one recovered fact. The fresh check used 0.55 without
-retuning. One paraphrase about free admission produced a false refusal.
-These small samples do not establish a general refusal rate.
-
 ## Technical PDF retrieval (MPNet and FlashRank)
 
 | Dataset | Answerable questions | Recall@5 | MRR |
@@ -92,8 +68,8 @@ The holdout uses passages from the GNU sed manual, RFC 9111, and NIST SP 330. Th
 | FinanceBench, 150 questions across 84 complete filings and 12,013 pages in one index | 24.7% | 22.3% | 0.162 |
 | MMLongBench-Doc, 19 questions across three complete PDFs and 169 pages, indexed per document | 56.3% | 37.0% | 0.263 |
 
-- **FinanceBench** used revision `cc39aeb4afdf33909ee1412188bf89035950c2eb`. Live generation produced 16 correct, fully supported answers out of 81 evaluated questions. [FinanceBench dataset](https://huggingface.co/datasets/PatronusAI/financebench)
-- **MMLongBench-Doc** used revision `d73f0dc0be7e0a2ff6a403d5fe65fcd96461f384`. Live generation produced four correct, fully supported answers out of 16 answerable questions and correctly refused all three unanswerable questions. Retrieval metrics use the 16 answerable questions. [MMLongBench-Doc dataset and repository](https://github.com/mayubo2333/MMLongBench-Doc)
+- On **FinanceBench**, live generation produced 16 correct, fully supported answers out of 81 evaluated questions. [FinanceBench dataset](https://huggingface.co/datasets/PatronusAI/financebench)
+- On **MMLongBench-Doc**, live generation produced four correct, fully supported answers out of 16 answerable questions and correctly refused all three unanswerable questions. Retrieval metrics use the 16 answerable questions. [MMLongBench-Doc dataset and repository](https://github.com/mayubo2333/MMLongBench-Doc)
 
 ## Baseline methodology
 
@@ -103,6 +79,6 @@ The holdout uses passages from the GNU sed manual, RFC 9111, and NIST SP 330. Th
 
 Groq rate limits capped live FinanceBench coverage at 81 of the 150 retrieval questions.
 
-## Verification scope
+## Regression coverage
 
-The [backend tests](../README.md#verification--testing) exercise ingestion, retrieval, refusal, citations and session isolation with synthetic documents. The original benchmark runs used local scripts, labels and model caches. Repeating those measurements requires the original inputs and tooling, which are outside this repository.
+The [backend tests](../README.md#verification--testing) check PDF ingestion, retrieval, refusal, citations and session isolation. They also check that conflicting passages stay visible and that streamed answers preserve their source references. The original benchmark runs used local scripts, labels and model caches. Repeating those measurements requires the original inputs and tooling, which are outside this repository.

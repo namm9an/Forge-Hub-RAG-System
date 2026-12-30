@@ -22,7 +22,7 @@ We chose **BGE-M3 with hybrid search and BGE reranker v2-m3** after comparing fi
 
 Adding technical search terms improved retrieval for both wordings of a question from **54 to 58 of 70 pairs**. In a separate five-PDF check, chat retrieved the expected passages for **8/8 direct** and **6/8 reworded** questions and refused **5/5 unsupported** questions.
 
-These development checks measure retrieval and refusals. See the [model comparison, generation checks and limitations](results/RAG_RESULTS.md) for the full results.
+These development checks measure retrieval and refusals. See the [model comparison, retrieval checks and limitations](results/RAG_RESULTS.md) for the full results.
 
 ## Architecture Overview
 
@@ -203,7 +203,7 @@ Set `FORGE_HUB_TEST_DATABASE_URL` to a disposable loopback `forge_hub_test` Post
 python -m pytest -q -c apps/backend/pyproject.toml tests/backend --run-postgres --run-protocol
 ```
 
-The protocol tests start a temporary loopback server. Neural retrieval tests use locally cached BGE and FlashRank weights. Run with `-rs` to see skipped checks. Synthetic PDFs are created in memory. No benchmark downloads or private labels are required.
+The protocol tests start a temporary loopback server. Neural retrieval tests use locally cached BGE and FlashRank weights. Run with `-rs` to see skipped checks. No benchmark downloads or private labels are required.
 
 ---
 
