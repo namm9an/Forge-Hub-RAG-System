@@ -16,7 +16,7 @@ For example, if a question needs a service name and its rotation schedule, the s
 | Heading context | Encode passage text with and without the heading while holding the BGE-M3 encoder and reranker choice fixed | Count complete questions on the same 56 prompts. |
 | Paraphrase pairs | 70 pairs with identical evidence requirements in two phrasings | Both phrasings must pass. Measure before and after filtering separately. |
 | Additional public PDFs | Ten papers, 322 pages, 1,240 extracted chunks. Exclude one ambiguous extraction label before scoring, leaving 19 prompts | Match the marked source by document, page and normalized text. The model comparison used TF-IDF for keyword retrieval. |
-| Multi-hop | Fixed public HotpotQA subset with 1,993 titled passages, 161 bridge questions and 39 comparison questions | Check all required supporting groups on the same 200 questions. Compare the two application runs question by question. |
+| Multi-hop | Fixed public [HotpotQA](https://hotpotqa.github.io/) subset with 1,993 titled passages, 161 bridge questions and 39 comparison questions | Check all required supporting groups on the same 200 questions. Compare the two application runs question by question. |
 
 The independent comparison uses different technical documents from development. It contributed to model selection, so it is not a blind post-selection estimate. The paraphrase evaluation overlaps these documents. Do not pool these counts. The ten-paper check is small and has a different keyword stage.
 
@@ -42,13 +42,11 @@ For the 70 pairs we also checked both individual phrasings after passage selecti
 
 **Workplace simulation.** Temporary accounts and synthetic PDFs exercised the Windows API, local models, PostgreSQL and hosted generation. The first ten scenarios were reused after repair. Six additional controls covered unseen names, timing, absent evidence and competing values. Verify expected content and source identity, including document, page and chunk. Record service errors on the original attempt. Report rechecks separately. The latency examples are individual observations, not service-level objectives.
 
-## Model revisions and scope
+## Models evaluated
 
-| Model | Revision |
-|---|---|
-| BAAI/bge-m3 | `5617a9f61b028005a4858fdac845db406aefb181` |
-| Qwen/Qwen3-Reranker-0.6B | `e61197ed45024b0ed8a2d74b80b4d909f1255473` |
-| BAAI/bge-reranker-v2-m3 | `953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e` |
-| Qwen/Qwen3-Embedding-0.6B | `97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3` |
+| Stage | Selected model | Alternative tested |
+|---|---|---|
+| Passage embeddings | BGE-M3 | Qwen3-Embedding-0.6B |
+| Reranking | Qwen3-Reranker-0.6B | BGE-reranker-v2-m3 |
 
-The [HotpotQA](https://hotpotqa.github.io/) subset has SHA-256 `6aa0e11b9111e4238892af64b2722ccb90af0d962ccf7cb965bf7c496bd7b8eb`. The repository includes functional tests and small synthetic fixtures. Exact benchmark replay also requires the external subsets, labels and evaluation tooling, which are not bundled.
+The repository includes functional tests and small synthetic fixtures. Reproducing the benchmarks also requires the external datasets, labels and evaluation tools.
