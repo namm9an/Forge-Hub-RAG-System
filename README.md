@@ -17,7 +17,7 @@ Forge Hub retrieved all required evidence in the first five passages for **190 o
 
 The selected BGE-M3 and Qwen3 pair also recovered complete evidence for **53 of 56** questions in a separate model comparison. These scores measure retrieval. Generated answers can still misstate an otherwise correctly cited fact.
 
-[Six findings and trade-offs](results/RESULTS.md) · [Evaluation methodology](methodology/METHODOLOGY.md)
+[Retrieval results and trade-offs](results/RESULTS.md) · [Evaluation methodology](methodology/METHODOLOGY.md)
 
 ## Architecture Overview
 
@@ -109,7 +109,7 @@ Forge-Hub-RAG-System/
 ├── tests/
 │   └── backend/                     # Unit, integration and retrieval regression tests
 ├── methodology/                     # Evaluation design, metrics and limitations
-├── results/                         # Six findings and measured trade-offs
+├── results/                         # Retrieval comparisons and measured trade-offs
 ├── docker-compose.yml               # PostgreSQL 19 + pgvector container definition
 ├── package.json                     # npm workspace commands
 └── README.md
@@ -218,7 +218,7 @@ Set `FORGE_HUB_TEST_DATABASE_URL` to a disposable loopback `forge_hub_test` Post
 python -m pytest -q -c apps/backend/pyproject.toml tests/backend --run-postgres --run-protocol
 ```
 
-The protocol tests start a temporary loopback server. Neural retrieval tests use cached BGE-M3 and Qwen3-Reranker-0.6B weights. Run with `-rs` to see skipped checks. Synthetic PDFs are created in memory. No benchmark downloads or private labels are required.
+The protocol tests start a temporary loopback server. Neural retrieval tests use cached BGE-M3 and Qwen3-Reranker-0.6B weights. Run with `-rs` to see skipped checks. No benchmark downloads or private labels are required.
 
 ---
 

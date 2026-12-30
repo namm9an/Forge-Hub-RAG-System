@@ -34,13 +34,9 @@ On a Tesla T4 we replayed the revised application using the same public inputs a
 
 For the 70 pairs we also checked both individual phrasings after passage selection, context packing and refusal checks. Both phrasings must retain every required evidence group. We separately checked citation validity for admitted extractive responses. No live generator participated in this replay.
 
-## Evidence, generation and failure cases
+## Regression coverage
 
-**Evidence acceptance.** An earlier Windows CPU run used 26 answerable and 16 unsupported synthetic prompts. It retrieved candidates, scored them with Qwen3 and checked the packed evidence. A supported case passes only when accepted with every required phrase on its expected source page. An unsupported admission is any acceptance of a negative case. These cases informed development.
-
-**Generation.** A separate non-streaming Groq check used five synthetic inputs and reconstructed source tags with `openai/gpt-oss-120b`. We checked claim support, quantities, units, citations and refusals. This check bypassed retrieval. A partly supported answer remains a failure of full grounding even when every citation resolves.
-
-**Workplace simulation.** Temporary accounts and synthetic PDFs exercised the Windows API, local models, PostgreSQL and hosted generation. The first ten scenarios were reused after repair. Six additional controls covered unseen names, timing, absent evidence and competing values. Verify expected content and source identity, including document, page and chunk. Record service errors on the original attempt. Report rechecks separately. The latency examples are individual observations, not service-level objectives.
+The [backend tests](../tests/backend) check whether answers cite the right page, whether requests without supporting evidence are refused and whether passages from another session stay private. These checks are separate from the retrieval benchmarks.
 
 ## Models evaluated
 
@@ -49,4 +45,4 @@ For the 70 pairs we also checked both individual phrasings after passage selecti
 | Passage embeddings | BGE-M3 | Qwen3-Embedding-0.6B |
 | Reranking | Qwen3-Reranker-0.6B | BGE-reranker-v2-m3 |
 
-The repository includes functional tests and small synthetic fixtures. Reproducing the benchmarks also requires the external datasets, labels and evaluation tools.
+Reproducing the benchmarks also requires the external datasets, labels and evaluation tools.

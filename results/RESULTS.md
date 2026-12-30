@@ -44,22 +44,3 @@ Of 140 individual questions, 135 passed the evidence gate. All 135 extractive an
 The revision recovered seven previously missed bridge questions and preserved every earlier success. It covered 151/161 bridge questions and 39/39 comparison questions.
 
 An earlier dense retrieval experiment with supplied titles scored 175/200 before linking, 188/200 with title links and joint selection, and 189/200 with adaptive search added. The application starts from hybrid results. Expanding links reduced coverage from 8/8 to 6/8 on a separate archived cross-page PDF check. Expansion remains bounded and optional.
-
-## 5. Evidence verification and refusal
-
-| Configuration | Supported cases kept with expected evidence | Unsupported cases admitted |
-|---|---:|---:|
-| Earlier hardened BGE pipeline | 24/26 | 0/16 |
-| Earlier Windows check with BGE-M3 and Qwen3 | **26/26** | **0/16** |
-
-These 42 synthetic examples were used during development. They check evidence acceptance before generation. An earlier independent QA verifier retained only 12/26 supported cases, so we kept evidence checks inside the retrieval pipeline.
-
-A separate five-response hosted generation check produced three fully supported answers, one correct refusal and one partially supported answer. The last changed megabytes to MiB and added an unsupported detail despite valid citation tags. The current validator checks explicit storage quantities against the cited passage. General factual entailment remains open.
-
-## 6. Cross-document answers and reliability
-
-The first workplace simulation passed 8/10 scenarios. One question required the service assignment in one document and its key rotation interval in another. Another required preserving two conflicting policies. Both were initially refused. The first repair passed 10/10 plus six extra controls.
-
-After ranking optimization, 14/16 scenarios passed on the first attempt. Two requests returned HTTP 503 and passed in separate fresh sessions. They remain first-attempt failures. The successful two-document query fell from 9.61 to 3.52 seconds in one comparison. Median latency across the original workload was 2.66 seconds versus 2.35 before the repair, so this example does not establish a general speedup.
-
-The backend now checks for source deletion before saving a completed turn, distinguishes explicit opposite effects on matching subjects and outcomes, and recognizes an acronym defined in an assignment. Conflicting conditions, ambiguous entities and indirect scientific claims still require scrutiny. The simulation predates these last safeguards. Their checks are in [the backend tests](../tests/backend).
