@@ -1,0 +1,314 @@
+@import '../type.css';
+
+.proof {
+  --paper: #eae7dc;
+  --ink: #24201c;
+  --line: #24201c55;
+  --label: clamp(15px, 1.12vw, 40px);
+  --spread: 500 1em/1 Melodrama, serif;
+  padding: 0 5vw;
+  min-height: 100svh;
+  background: var(--paper);
+  color: var(--ink);
+  font:
+    clamp(17px, 1.38vw, 52px)/1.45 Nunito,
+    sans-serif;
+}
+.proof * {
+  box-sizing: border-box;
+}
+.proof :is(h1, h2, h3, p) {
+  margin: 0;
+}
+.proof :is(header, footer, .proofIntro, a, .turnProof, .runTitle) {
+  display: flex;
+  align-items: center;
+}
+.proof header,
+.proof footer,
+.proofIntro {
+  justify-content: space-between;
+  gap: 2vw;
+}
+.proof header,
+.proof footer {
+  font-size: var(--label);
+  padding-block: 1.1vw;
+}
+.proof header {
+  border-bottom: 1px solid var(--line);
+}
+.proof a {
+  color: inherit;
+  text-decoration: none;
+  gap: 0.5em;
+  min-height: 44px;
+  transition: color 0.15s;
+}
+.proof a:hover {
+  color: #a73628;
+}
+.proof a:focus-visible {
+  outline: 2px solid #a73628;
+  outline-offset: 3px;
+}
+.proof svg {
+  width: 1.13em;
+  height: 1.13em;
+  stroke-width: 1.5;
+}
+.proof .proofBrand {
+  font: var(--spread);
+  font-size: clamp(28px, 2.3vw, 74px);
+  gap: 0.3em;
+  letter-spacing: -0.03em;
+}
+.proofBrand img {
+  width: 0.98em;
+  height: 0.98em;
+}
+.proofIntro {
+  padding-block: min(4.6svh, 4vw);
+}
+.proof h1,
+.proof h2,
+.printFigure strong {
+  font: var(--spread);
+  letter-spacing: -0.035em;
+}
+.proof h1 {
+  font-size: min(8vw, 13svh);
+}
+.proofIntro p {
+  width: 30%;
+  text-wrap: pretty;
+}
+#earlierRun {
+  position: absolute;
+  clip-path: inset(50%);
+  width: 1px;
+  height: 1px;
+  margin: 0;
+}
+#earlierRun:focus-visible + .proofPrint {
+  outline: 3px solid #a73628;
+  outline-offset: 5px;
+}
+.proofPrint {
+  color: #fffaf0;
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: clamp(370px, min(59svh, 42vw), 1500px);
+  cursor: pointer;
+  background: #211d19;
+  font-size: var(--label);
+  user-select: none;
+}
+.shutters,
+.proofPrint::before {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+}
+.shutters {
+  display: flex;
+  overflow: clip;
+  filter: grayscale(1) sepia(0.22);
+}
+.shutters span {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  transform-style: preserve-3d;
+}
+.shutters span::before,
+.shutters span::after {
+  content: '';
+  position: absolute;
+  inset: -2% -0.5px;
+  background: url(/forge-hub/photos/library-3840.jpg) center / 2400% 100%;
+  background-position-x: inherit;
+  backface-visibility: hidden;
+}
+.shutters span::after {
+  transform: rotateY(180deg);
+  background-image: url(/forge-hub/photos/lens-1920.jpg);
+  background-size: 2400% auto;
+  background-position-y: 56%;
+}
+.proofPrint::before {
+  content: '';
+  background: linear-gradient(0deg, #100b08b5, #120c0985 50%, #100c098c);
+  z-index: -1;
+  pointer-events: none;
+}
+.runTitle,
+.turnProof,
+.printFigures {
+  pointer-events: none;
+}
+.runTitle {
+  position: absolute;
+  top: 6%;
+  left: 3%;
+  gap: 0.65em;
+}
+.runTitle::before {
+  content: '';
+  width: 2.2em;
+  height: 2px;
+  background: #ff8066;
+}
+.printFigures {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  width: 88%;
+  text-align: center;
+  position: relative;
+}
+.printFigures::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 5%;
+  height: 90%;
+  border-left: 1px solid #fffaf063;
+}
+.printFigure {
+  text-shadow: 0 2px 12px #150c09a6;
+}
+.printFigure > span:first-child {
+  font-size: 1.25em;
+}
+.printFigure strong {
+  display: block;
+  font-size: min(13.6vw, 22svh);
+  line-height: 1.12;
+  margin: 0.07em 0 0.09em;
+}
+.printFigure strong span {
+  font-size: 0.55em;
+  vertical-align: 0.55em;
+  margin-left: 0.04em;
+}
+.turnProof {
+  position: absolute;
+  right: 3%;
+  bottom: 6%;
+  gap: 0.7em;
+  border-bottom: 1px solid;
+  padding-bottom: 0.3em;
+}
+.proofPrint .earlierRun,
+#earlierRun:checked + label .currentRun {
+  display: none;
+}
+#earlierRun:checked + label .earlierRun {
+  display: block;
+}
+#earlierRun:checked + label .shutters span {
+  transform: rotateY(180deg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .shutters span {
+    transition: transform 0.56s cubic-bezier(0.6, 0.05, 0.2, 1);
+  }
+  .shutters span::before,
+  .shutters span::after {
+    transition:
+      translate 0.25s ease-out,
+      filter 0.25s ease-out;
+    pointer-events: none;
+  }
+  .shutters span:hover::before,
+  .shutters span:hover::after {
+    translate: 0 -1.2%;
+    filter: brightness(1.45);
+  }
+  .shutters span:has(+ span:hover)::before,
+  .shutters span:hover + span::before,
+  .shutters span:has(+ span:hover)::after,
+  .shutters span:hover + span::after {
+    translate: 0 -0.55%;
+    filter: brightness(1.18);
+  }
+  .printFigure > .earlierRun,
+  .printFigure > .currentRun {
+    animation: printScore 0.48s cubic-bezier(0.2, 0.8, 0.3, 1);
+  }
+  .turnProof svg {
+    transition: transform 0.38s;
+  }
+  .proofPrint:hover .turnProof svg {
+    transform: rotate(110deg);
+  }
+  @keyframes printScore {
+    from {
+      transform: translateY(0.75em);
+      opacity: 0.4;
+    }
+  }
+}
+.proofMethod {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 5vw;
+  padding: 6vw 0;
+}
+.proof h2 {
+  font-size: 4.15vw;
+  text-wrap: balance;
+}
+.proof h3 {
+  font: inherit;
+  font-weight: 700;
+}
+.proofMethod p {
+  margin: 0.8em 0;
+  font-size: 0.92em;
+  text-wrap: pretty;
+}
+.proofMethod div span {
+  color: #963926;
+  font-size: var(--label);
+}
+.proof footer {
+  border-top: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.proof footer span {
+  margin-right: auto;
+}
+@media (max-width: 850px) {
+  .proofIntro,
+  .proofMethod {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 1.2em;
+    padding: 2em 0;
+  }
+  .proofIntro p {
+    width: 100%;
+  }
+  .proof h1 {
+    font-size: 11vw;
+  }
+  .proof h2 {
+    font-size: 9vw;
+  }
+  .printFigure strong {
+    font-size: 13vw;
+  }
+  .printFigure > span:first-child {
+    font-size: 1em;
+  }
+  .printFigures {
+    width: 100%;
+  }
+  .shutters span::after {
+    background-size: 2400% 100%;
+  }
+}
