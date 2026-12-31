@@ -54,6 +54,10 @@ export async function request(token: string, path: string, options: RequestInit 
       detail === 'Document not found'
         ? 'Document not found.'
         : 'This workspace expired or is unavailable.';
+  if (status === 503 && detail === 'PDF workers are busy')
+    message = 'Both PDF readers are busy. Wait a moment, then add the file again.';
+  if (status === 503 && detail === 'PDF processing timed out')
+    message = 'The PDF took longer than 60 seconds to read. Try a smaller file.';
   if (status === 429) {
     message =
       detail === 'Active session quota reached'
@@ -180,11 +184,21 @@ export function workspaceApi(token: string, signal: AbortSignal) {
         (await (await call('/chat/history' + scope(id) + '&limit=200')).json()).messages
       );
     },
-    upload(id: string, files: File[]) {
+    async upload(id: string, files: File[]) {
       const body = new FormData();
       for (const file of files) body.append('files', file);
       body.append('session_id', id);
-      return call('/documents/upload', { method: 'POST', body });
+      const response = await call('/documents/upload', { method: 'POST', body });
+      const { documents, session_id } = await response.json();
+      const originals = new Map<string, File>();
+      // The upload endpoint returns one ID per file in request order. Names alone are not unique.
+      if (session_id === id && Array.isArray(documents) && documents.length === files.length) {
+        documents.forEach((doc, i) => {
+          if (typeof doc?.document_id === 'string' && doc.filename === files[i].name)
+            originals.set(doc.document_id, files[i]);
+        });
+      }
+      return originals;
     },
     remove: (id: string) => call('/documents/' + encodeURIComponent(id), { method: 'DELETE' }),
     async ask(id: string, query: string, update: (text: string) => void) {
