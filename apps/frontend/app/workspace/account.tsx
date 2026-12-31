@@ -1,5 +1,5 @@
 'use client';
-import { useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { confirmChange, exchange } from '@/lib/passkey';
 
 type Details = {
@@ -12,6 +12,7 @@ type Details = {
   keys: { key: string }[];
   sessions: { id: string; expires: number }[];
   people: { subject: string; role: string; suspended: number }[];
+  nextCursor: string | null;
 };
 
 export function Account({
@@ -30,9 +31,11 @@ export function Account({
   const [codes, setCodes] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [search, setSearch] = useState('');
   async function run(action: string, target = '', value = '', code = '') {
     if (busy) return;
     setBusy(true);
+    setSearch('');
     setError('');
     try {
       if (action === 'logoutAll') {
@@ -171,50 +174,106 @@ export function Account({
               </div>
             ))}
             <button onClick={() => void run('logoutAll')}>Sign out everywhere</button>
-            {info.role !== 'member' && (
+            {!busy && info.role !== 'member' && (
               <>
                 <h3>Manage accounts</h3>
                 <p>Documents and chats stay private.</p>
-                {info.people.map((person) => (
-                  <div key={person.subject}>
-                    <p>
-                      {person.subject.slice(0, 12)} · {person.role}{' '}
-                      {person.suspended ? '· Suspended' : ''}
-                    </p>
-                    {person.role !== 'owner' &&
-                      (info.role === 'owner' || person.role === 'member') && (
-                        <button
-                          onClick={() =>
-                            void run(
-                              'manage',
-                              person.subject,
-                              person.suspended ? 'restore' : 'suspend'
-                            )
-                          }
-                        >
-                          {person.suspended ? 'Restore' : 'Suspend'}
-                        </button>
-                      )}
-                    {info.role === 'owner' && person.role !== 'owner' && (
-                      <button
-                        onClick={() =>
-                          void run(
-                            'manage',
-                            person.subject,
-                            person.role === 'admin' ? 'member' : 'admin'
-                          )
-                        }
-                      >
-                        {person.role === 'admin' ? 'Make member' : 'Make admin'}
-                      </button>
-                    )}
-                  </div>
-                ))}
+                <label>
+                  Search by account ID
+                  <input
+                    type="search"
+                    maxLength={64}
+                    value={search}
+                    onChange={(event) => setSearch(event.target.value)}
+                  />
+                </label>
+                <People key={search} query={search} token={token} info={info} run={run} />
               </>
             )}
           </fieldset>
         )}
       </dialog>
+    </>
+  );
+}
+
+function People({
+  token,
+  info,
+  query,
+  run,
+}: {
+  token: string;
+  info: Details;
+  query: string;
+  run: (action: string, target: string, value: string) => void;
+}) {
+  type Page = Pick<Details, 'people' | 'nextCursor'>;
+  const [page, setPage] = useState<Page | undefined>(query ? undefined : info);
+  const [loading, setLoading] = useState(!!query);
+  const [error, setError] = useState('');
+  const inFlight = useRef(false);
+
+  const load = useCallback(
+    async (previous?: Page) => {
+      if (inFlight.current) return;
+      inFlight.current = true;
+      setLoading(true);
+      setError('');
+      try {
+        const next: Page = await exchange('people', token, { query, cursor: previous?.nextCursor });
+        setPage(previous ? { ...next, people: [...previous.people, ...next.people] } : next);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : 'Could not load accounts.');
+      } finally {
+        inFlight.current = false;
+        setLoading(false);
+      }
+    },
+    [query, token]
+  );
+
+  useEffect(() => {
+    if (!query) return;
+    const timer = setTimeout(() => void load(), 300);
+    return () => clearTimeout(timer);
+  }, [query, load]);
+
+  return (
+    <>
+      {page?.people.map((person) => (
+        <div key={person.subject}>
+          <p>
+            {person.subject.slice(0, 12)} · {person.role} {person.suspended ? '· Suspended' : ''}
+          </p>
+          {person.role !== 'owner' && (info.role === 'owner' || person.role === 'member') && (
+            <button
+              onClick={() =>
+                void run('manage', person.subject, person.suspended ? 'restore' : 'suspend')
+              }
+            >
+              {person.suspended ? 'Restore' : 'Suspend'}
+            </button>
+          )}
+          {info.role === 'owner' && person.role !== 'owner' && (
+            <button
+              onClick={() =>
+                void run('manage', person.subject, person.role === 'admin' ? 'member' : 'admin')
+              }
+            >
+              {person.role === 'admin' ? 'Make member' : 'Make admin'}
+            </button>
+          )}
+        </div>
+      ))}
+      {page?.people.length === 0 && <p role="status">No matching accounts.</p>}
+      {loading && <p role="status">Loading accounts…</p>}
+      {error && <p role="alert">{error}</p>}
+      {(page?.nextCursor || error) && (
+        <button disabled={loading} onClick={() => void load(page)}>
+          {error ? 'Retry' : 'Load more accounts'}
+        </button>
+      )}
     </>
   );
 }
