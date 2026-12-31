@@ -437,8 +437,8 @@ export default function Workspace({ passkeys }: { passkeys: boolean }) {
       </header>
       {!session ? (
         <main className="entry">
-          <div>
-            <BookOpen size={32} strokeWidth={1.3} />
+          <div className="entryArt">
+            <Image alt="" src="/forge-hub/photos/archive-reader.jpg" fill unoptimized priority />
             <h1>Ask your PDFs.</h1>
             <p>See the passage behind each answer.</p>
           </div>
