@@ -15,7 +15,7 @@ from sentence_transformers import SentenceTransformer
 
 from .auth import Principal, require_user
 from .config import BGE_ENCODER, BGE_REVISION, get_settings, Settings
-from .db import execute, fetch, transaction
+from .db import execute, fetch, get_pool, transaction
 from .sessions import authorize_session
 
 router = APIRouter(prefix="/api/embeddings", tags=["embeddings"])
@@ -235,6 +235,22 @@ async def embed_query(model: SentenceTransformer, query: str, *, cache_owner: Op
     return vector
 
 
+async def _insert_embeddings(write, chunk_ids, vectors, settings, *, skip_existing=False):
+    if len(chunk_ids) != len(vectors):
+        raise ValueError("Expected one vector per chunk")
+    values = [_as_pgvector(vector, settings.embedding_dimension) for vector in vectors]
+    insert = "INSERT INTO embeddings (chunk_id, embedding, model_version)"
+    conflict = " ON CONFLICT (chunk_id) DO NOTHING" if skip_existing else ""
+    if await get_pool() is None:
+        for chunk_id, value in zip(chunk_ids, values):
+            await write(insert + " VALUES ($1, $2::vector, $3)" + conflict, chunk_id, value, settings.embedding_model)
+        return
+    await write(
+        insert + " SELECT id, value::vector, $3 FROM unnest($1::uuid[], $2::text[]) AS pairs(id, value)" + conflict,
+        chunk_ids, values, settings.embedding_model,
+    )
+
+
 @router.post("/generate")
 async def generate_all_missing(
     session_id: Optional[str] = Query(None),
@@ -276,13 +292,5 @@ async def generate_all_missing(
             except Exception as exc:
                 logger.warning("Scoped embedding generation failed: {}", type(exc).__name__)
                 raise HTTPException(status_code=503, detail="Embedding generation is unavailable") from exc
-            for row, vector in zip(batch, vectors):
-                await execute(
-                    """
-                    INSERT INTO embeddings (chunk_id, embedding, model_version)
-                    VALUES ($1, $2::vector, $3)
-                    ON CONFLICT (chunk_id) DO NOTHING
-                    """,
-                    row["id"], _as_pgvector(vector, settings.embedding_dimension), settings.embedding_model,
-                )
+            await _insert_embeddings(execute, [row["id"] for row in batch], vectors, settings, skip_existing=True)
     return {"status": "ok", "generated": len(rows), "session_id": sid}

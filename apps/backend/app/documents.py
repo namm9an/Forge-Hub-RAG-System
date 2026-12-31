@@ -1,6 +1,7 @@
 from bisect import bisect_right
 import asyncio
 import hashlib
+import json
 import re
 import unicodedata
 from typing import List, Optional, Tuple
@@ -11,8 +12,8 @@ from loguru import logger
 
 from .auth import Principal, require_user
 from .config import get_settings, Settings
-from .db import execute, fetch, fetchval, transaction
-from .embeddings import _as_pgvector, _embed_texts, _index_text, get_model, get_model_async
+from .db import execute, fetch, fetchval, get_pool, transaction
+from .embeddings import _embed_texts, _index_text, _insert_embeddings, get_model, get_model_async
 from .pdf_pool import extract_pdf as _extract_pdf
 from .schemas import DocumentsResponse, DocumentInfo
 from .sessions import authorize_session
@@ -217,6 +218,31 @@ async def delete_document(document_id: UUID, principal: Principal = Depends(requ
     return {"status": "ok", "deleted_document_id": str(document_id)}
 
 
+async def _insert_chunks(doc_id, batch):
+    insert = "INSERT INTO chunks (document_id, chunk_index, content, content_hash, page_number, token_count, page_numbers, heading)"
+    if await get_pool() is None:
+        return [
+            await fetchval(
+                insert + " VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id",
+                doc_id, row["chunk_index"], row["content"], row["content_hash"], row["page_number"],
+                row["token_count"], row["page_numbers"], row["heading"],
+            ) for row in batch
+        ]
+    rows = await fetch(
+        insert + """
+        SELECT $1, chunk_index, content, content_hash, page_number, token_count, page_numbers, heading
+        FROM jsonb_to_recordset($2::jsonb) AS c(
+            chunk_index int, content text, content_hash text, page_number int,
+            token_count int, page_numbers int[], heading text
+        ) RETURNING chunk_index, id
+        """,
+        doc_id, json.dumps(batch),
+    )
+    # RETURNING has no ordering guarantee. Match the model's input order explicitly.
+    ids = {row["chunk_index"]: row["id"] for row in rows}
+    return [ids[row["chunk_index"]] for row in batch]
+
+
 @router.post("/upload")
 async def upload_documents(
     files: List[UploadFile] = File(...),
@@ -271,19 +297,8 @@ async def upload_documents(
                 except Exception as exc:
                     logger.warning("Document embedding failed: {}", type(exc).__name__)
                     raise HTTPException(status_code=503, detail="Document embedding preparation is unavailable") from exc
-                for chunk, vector in zip(batch, vectors):
-                    chunk_id = await fetchval(
-                        """
-                        INSERT INTO chunks (document_id, chunk_index, content, content_hash, page_number, token_count, page_numbers, heading)
-                        VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id
-                        """,
-                        doc_id, chunk["chunk_index"], chunk["content"], chunk["content_hash"],
-                        chunk["page_number"], chunk["token_count"], chunk["page_numbers"], chunk["heading"],
-                    )
-                    await execute(
-                        "INSERT INTO embeddings (chunk_id, embedding, model_version) VALUES ($1, $2::vector, $3)",
-                        chunk_id, _as_pgvector(vector, settings.embedding_dimension), settings.embedding_model,
-                    )
+                chunk_ids = await _insert_chunks(doc_id, batch)
+                await _insert_embeddings(execute, chunk_ids, vectors, settings)
             results.append({"document_id": str(doc_id), "filename": document["filename"],
                             "total_pages": document["total_pages"], "chunks_created": len(document["chunks"])})
         await execute(
