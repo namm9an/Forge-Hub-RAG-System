@@ -57,6 +57,7 @@ class ChatHistoryItem(BaseModel):
 
 class ChatHistoryResponse(BaseModel):
     messages: List[ChatHistoryItem]
+    next_cursor: Optional[str] = None
 
 
 class HybridSearchRequest(BaseModel):
@@ -103,6 +104,7 @@ class DocumentInfo(BaseModel):
 
 class DocumentsResponse(BaseModel):
     documents: List[DocumentInfo]
+    next_cursor: Optional[str] = None
 
 
 class ChunkMetadata(BaseModel):

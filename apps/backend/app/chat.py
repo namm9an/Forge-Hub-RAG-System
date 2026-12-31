@@ -17,7 +17,7 @@ from loguru import logger
 from .auth import Principal, require_user
 from .config import Settings, get_settings
 from .conflicts import alternative_explanations, asks_to_compare_documents, conflicting_claims
-from .db import execute, fetch, transaction
+from .db import fetch, fetchval, transaction
 from .embeddings import run_reranking
 from .gating import NUMBER_WORDS, EvidenceEvaluator, NeuralRerankUnavailable, REFUSAL_MESSAGE, get_reranker, linked_evidence, prune_and_format_context, split_into_sentences
 from .multihop import paired_order
@@ -738,20 +738,21 @@ async def _save_completed_turn(req, principal, prepared, answer, sources, genera
             current = await fetch("SELECT id FROM documents WHERE session_id=$1", req.session_id)
             if not required.issubset(str(row["id"]) for row in current):
                 raise HTTPException(409, "Source document changed during generation")
-        await execute(
+        return str(await fetchval(
             "INSERT INTO chat_history (session_id, user_message, assistant_message, source_documents, "
-            "processing_time_ms, retrieval_ms, generation_ms) VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7)",
+            "processing_time_ms, retrieval_ms, generation_ms) VALUES ($1,$2,$3,$4::jsonb,$5,$6,$7) RETURNING id",
             req.session_id, req.query, answer, json.dumps([source.model_dump() for source in sources]),
             int((perf_counter() - prepared.started) * 1000), prepared.retrieval_ms, generation_ms,
-        )
+        ))
 
 
 @router.get("/history", response_model=ChatHistoryResponse)
 async def get_history(
     session_id: str = Query(..., min_length=1, max_length=128), limit: int = Query(50, ge=1, le=200),
+    cursor: str | None = Query(None, max_length=128),
     principal: Principal = Depends(require_user),
 ):
-    return await read_history(session_id, limit, principal.user_id)
+    return await read_history(session_id, limit, principal.user_id, cursor)
 
 
 @router.post("", response_model=ChatResponse)
@@ -862,14 +863,14 @@ async def chat_stream(
             sources = [] if refused else prepared.sources
             generation_ms = 0 if prepared.refusal else int((perf_counter() - generation_started) * 1000)
             try:
-                await _save_completed_turn(req, principal, prepared, answer, sources, generation_ms)
+                turn_id = await _save_completed_turn(req, principal, prepared, answer, sources, generation_ms)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
                 raise ProviderOutputError("history_persistence_failed") from exc
             if is_sse:
                 yield _sse({
-                    "complete": True, "sources": [source.model_dump() for source in sources],
+                    "complete": True, "turn_id": turn_id, "sources": [source.model_dump() for source in sources],
                     "confidence": (ConfidenceLevel.LOW if refused else prepared.confidence).value,
                     "generation_backend": backend, "generation_ms": generation_ms,
                     "processing_time_ms": int((perf_counter() - prepared.started) * 1000),

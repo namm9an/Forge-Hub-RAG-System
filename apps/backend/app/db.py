@@ -1,6 +1,7 @@
 import asyncio
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
+from collections import Counter
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -491,6 +492,16 @@ async def fetchrow(query, *args):
     return rows[0] if rows else None
 
 
+def _memory_page(rows, limit, position):
+    def key(row):
+        return row["created_at"] is None, row["created_at"], uuid.UUID(str(row["id"]))
+
+    if position:
+        bound = (True, None, position[0]) if len(position) == 1 else (False, *position)
+        rows = [row for row in rows if key(row) < bound]
+    return sorted(rows, key=key, reverse=True)[:limit]
+
+
 async def fetch(query, *args):
     connection = _transaction_connection.get()
     if connection is not None:
@@ -533,10 +544,13 @@ async def fetch(query, *args):
             return [dict(document)]
         sid = args[0] if args else None
         owner_scoped = "JOIN SESSIONS" in upper
-        return [{**document, "chunks": sum(c["document_id"] == did for c in _memory_store.chunks.values())}
-                for did, document in _memory_store.documents.items()
-                if (sid is None or document["session_id"] == sid)
-                and (not owner_scoped or (len(args) > 1 and args[1] is not None and _owned_document(document, args[1])))]
+        docs = [d for d in _memory_store.documents.values()
+                if (sid is None or d["session_id"] == sid)
+                and (not owner_scoped or (len(args) > 1 and args[1] is not None and _owned_document(d, args[1])))]
+        if "WITH PAGE AS" in upper:
+            docs = _memory_page(docs, args[2], args[3:])
+        counts = Counter(c["document_id"] for c in _memory_store.chunks.values())
+        return [{**d, "chunks": counts[str(d["id"])]} for d in docs]
     if "FROM CHUNKS C" in upper and "LEFT JOIN EMBEDDINGS E" in upper:
         sid = args[0] if args else None
         return [{"id": cid, "content": chunk["content"], "heading": chunk.get("heading", "")}
@@ -591,7 +605,7 @@ async def fetch(query, *args):
         if owner is not None and _memory_store.sessions.get(sid, {}).get("user_id") != owner:
             return []
         rows = [h for h in _memory_store.chat_history if sid is None or h["session_id"] == sid]
-        return list(reversed(rows))[:limit]
+        return _memory_page(rows, limit, args[3:])
     if "COUNT(*)" in upper:
         for table in ("sessions", "documents", "chunks", "embeddings", "chat_history"):
             if "FROM " + table.upper() in upper:

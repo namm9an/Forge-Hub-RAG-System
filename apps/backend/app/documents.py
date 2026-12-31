@@ -17,6 +17,7 @@ from .embeddings import _embed_texts, _index_text, _insert_embeddings, get_model
 from .pdf_pool import extract_pdf as _extract_pdf
 from .schemas import DocumentsResponse, DocumentInfo
 from .sessions import authorize_session
+from .paging import boundary, continuation, seek_sql
 
 router = APIRouter(prefix="/api/documents", tags=["documents"])
 _SECTION_HEADING = re.compile(r"^(?:CHAPTER\s+\d+|\d+(?:\.\d+){1,4}\.?\s+.{2,90}|#{1,6}\s+.{2,90})$")
@@ -180,23 +181,34 @@ async def list_documents(
     session_id: Optional[str] = Query(None),
     x_session_id: Optional[str] = Header(None),
     principal: Principal = Depends(require_user),
+    limit: int = Query(100, ge=1, le=100),
+    cursor: str | None = Query(None, max_length=128),
 ):
     sid = _session_identifier(session_id, x_session_id)
-    await authorize_session(sid, principal.user_id)
-    rows = await fetch(
-        """
-        SELECT d.id, d.filename, d.file_size, d.total_pages, d.session_id, d.created_at,
-               (SELECT COUNT(*) FROM chunks c WHERE c.document_id = d.id) AS chunks
-        FROM documents d JOIN sessions s ON s.session_id = d.session_id
-        WHERE d.session_id = $1 AND s.user_id = $2 ORDER BY d.created_at DESC
-        """, sid, principal.user_id,
-    )
+    async with transaction():
+        scope = "documents:" + await authorize_session(sid, principal.user_id)
+        position = boundary(cursor, scope)
+        before = seek_sql("d", position)
+        rows = await fetch(
+            f"""
+            WITH page AS (
+                SELECT d.id, d.filename, d.file_size, d.total_pages, d.session_id, d.created_at
+                FROM documents d JOIN sessions s ON s.session_id = d.session_id
+                WHERE d.session_id = $1 AND s.user_id = $2 {before}
+                ORDER BY d.created_at DESC,d.id DESC LIMIT $3
+            )
+            SELECT p.*, COUNT(c.document_id) AS chunks
+            FROM page p LEFT JOIN chunks c ON c.document_id = p.id
+            GROUP BY p.id,p.filename,p.file_size,p.total_pages,p.session_id,p.created_at
+            ORDER BY p.created_at DESC,p.id DESC
+            """, sid, principal.user_id, limit + 1, *position,
+        )
     return DocumentsResponse(documents=[
         DocumentInfo(id=str(row["id"]), filename=row["filename"], pages=row["total_pages"],
                      chunks=row["chunks"], file_size=row["file_size"], session_id=row["session_id"],
                      created_at=str(row["created_at"]) if row["created_at"] else None)
-        for row in rows
-    ])
+        for row in rows[:limit]
+    ], next_cursor=continuation(rows, limit, scope))
 
 
 @router.delete("/{document_id}")

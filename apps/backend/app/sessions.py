@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from .auth import Principal, require_user
 from .config import get_settings
+from .paging import boundary, continuation, seek_sql
 from .db import execute, fetch, transaction, create_session_record
 from .schemas import ChatHistoryResponse, ChatHistoryItem, Source
 
@@ -64,18 +65,21 @@ async def cleanup(user: Principal = Depends(require_user)):
     return {"deleted": len(removed)}
 
 
-async def read_history(session_id: str, limit: int, user_id: str) -> ChatHistoryResponse:
+async def read_history(session_id: str, limit: int, user_id: str, cursor: str | None = None) -> ChatHistoryResponse:
     async with transaction():
-        await authorize_session(session_id, user_id)
+        scope = "history:" + await authorize_session(session_id, user_id)
+        position = boundary(cursor, scope)
+        before = seek_sql("h", position)
         rows = await fetch(
             "SELECT h.id, h.session_id, h.user_message, h.assistant_message, h.source_documents, "
             "h.processing_time_ms, h.retrieval_ms, h.generation_ms, h.created_at "
             "FROM chat_history h JOIN sessions s ON s.session_id=h.session_id "
-            "WHERE h.session_id=$1 AND s.user_id=$3 ORDER BY h.created_at DESC,h.id DESC LIMIT $2",
-            session_id, limit, user_id,
+            "WHERE h.session_id=$1 AND s.user_id=$3 "
+            f"{before}ORDER BY h.created_at DESC,h.id DESC LIMIT $2",
+            session_id, limit + 1, user_id, *position,
         )
     items = []
-    for row in rows:
+    for row in rows[:limit]:
         try:
             values = row.get("source_documents") or []
             values = json.loads(values) if isinstance(values, str) else values
@@ -90,16 +94,17 @@ async def read_history(session_id: str, limit: int, user_id: str) -> ChatHistory
             retrieval_ms=row.get("retrieval_ms"), generation_ms=row.get("generation_ms"),
             created_at=str(row["created_at"]),
         ))
-    return ChatHistoryResponse(messages=items)
+    return ChatHistoryResponse(messages=items, next_cursor=continuation(rows, limit, scope))
 
 
 @router.get("/history", response_model=ChatHistoryResponse)
 async def session_history(
     session_id: str = Query(...),
     limit: int = Query(50, ge=1, le=200),
+    cursor: str | None = Query(None, max_length=128),
     user: Principal = Depends(require_user),
 ):
-    return await read_history(session_id, limit, user.user_id)
+    return await read_history(session_id, limit, user.user_id, cursor)
 
 
 @router.delete("/{session_id}")
