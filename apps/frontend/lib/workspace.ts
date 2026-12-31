@@ -213,3 +213,37 @@ export function workspaceApi(token: string, signal: AbortSignal) {
     },
   };
 }
+
+// A sample has its own server session. Never index the guides in a personal collection.
+export async function openSample(
+  api: ReturnType<typeof workspaceApi>,
+  personal: string,
+  signal: AbortSignal
+) {
+  const files = await Promise.all(
+    ['search-guide.pdf', 'citation-guide.pdf'].map(async (name) => {
+      const response = await fetch('/forge-hub/samples/' + name, { signal, redirect: 'error' });
+      if (!response.ok) throw new Error('Sample unavailable');
+      const blob = await response.blob();
+      if ((await blob.slice(0, 5).text()) !== '%PDF-') throw new Error('Invalid sample');
+      return new File([blob], name, { type: 'application/pdf' });
+    })
+  );
+  const id = await api.create();
+  if (!id || id === personal) throw new Error('Sample session unavailable');
+  try {
+    const originals = await api.upload(id, files);
+    const docs = await api.list(id);
+    if (
+      docs.length !== files.length ||
+      originals.size !== files.length ||
+      docs.some((d) => originals.get(d.id)?.name !== d.filename)
+    )
+      throw new Error('Incomplete sample');
+    return { id, docs, originals };
+  } catch (error) {
+    // A disconnected session also expires on the server.
+    await api.reset(id).catch(() => {});
+    throw error;
+  }
+}
