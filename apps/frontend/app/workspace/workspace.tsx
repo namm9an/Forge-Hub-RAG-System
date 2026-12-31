@@ -1,11 +1,29 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import { Account } from './account';
 import { authenticate, exchange } from '@/lib/passkey';
-import { ArrowUp, FileText, Plus, Square, X, Trash2, ArrowDown, BookOpen } from 'lucide-react';
-import { ApiError, citations, workspaceApi, type Citation, type Turn } from '@/lib/workspace';
+import {
+  ArrowUp,
+  FileText,
+  Plus,
+  Square,
+  X,
+  Trash2,
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  BookOpen,
+} from 'lucide-react';
+import {
+  ApiError,
+  citations,
+  openSample,
+  workspaceApi,
+  type Citation,
+  type Turn,
+} from '@/lib/workspace';
 import type { DocumentInfo } from '@/lib/api';
 
 const sessionKey = 'forge.activeSession';
@@ -23,10 +41,29 @@ function sourceName({ number, source }: Citation) {
   );
 }
 
+function OriginalPage({ file, page }: { file: File; page?: number | null }) {
+  const link = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    const anchor = link.current!;
+    const url = URL.createObjectURL(file.slice(0, file.size, 'application/pdf'));
+    anchor.href = page && Number.isInteger(page) && page > 0 ? url + '#page=' + page : url;
+    return () => {
+      anchor.removeAttribute('href');
+      URL.revokeObjectURL(url);
+    };
+  }, [file, page]);
+  return (
+    <a ref={link} className="original" target="_blank" rel="noopener noreferrer">
+      {page ? 'Open page ' + page : 'Open original PDF'} ↗
+    </a>
+  );
+}
+
 export default function Workspace({ passkeys }: { passkeys: boolean }) {
   const pointer = useRef(sessionKey);
   const [verifying, setVerifying] = useState(false);
   const [session, setSession] = useState('');
+  const [personal, setPersonal] = useState('');
   const [login, setLogin] = useState<{ token: string; keyId: string }>();
   const loginToken = login?.token;
   const recovery = useRef<HTMLInputElement>(null);
@@ -35,6 +72,7 @@ export default function Workspace({ passkeys }: { passkeys: boolean }) {
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
   const [docs, setDocs] = useState<DocumentInfo[]>([]);
+  const [originals, setOriginals] = useState(new Map<string, File>());
   const [turns, setTurns] = useState<Turn[]>([]);
   const [pending, setPending] = useState<Pending | null>(null);
   const [selection, setSelection] = useState<Selection | null>(null);
@@ -46,6 +84,18 @@ export default function Workspace({ passkeys }: { passkeys: boolean }) {
   const active = useRef<AbortController | null>(null);
   const reader = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
+  const [older, setOlder] = useState<string | null>(null);
+  const [moreDocs, setMoreDocs] = useState<string | null>(null);
+  const paging = useRef<AbortController | null>(null);
+  const anchor = useRef<number | null>(null);
+  const [loadingPage, setLoadingPage] = useState(false);
+  useLayoutEffect(() => {
+    const el = reader.current;
+    if (anchor.current !== null && el) {
+      el.scrollTop = el.scrollHeight - anchor.current;
+      anchor.current = null;
+    }
+  }, [turns]);
   const editor = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const access = useRef<HTMLInputElement>(null);
@@ -59,6 +109,7 @@ export default function Workspace({ passkeys }: { passkeys: boolean }) {
   const canAsk = docs.length > 0 && !uncertain;
   useEffect(
     () => () => {
+      paging.current?.abort();
       active.current?.abort();
       active.current = null;
       token.current = '';
@@ -106,8 +157,23 @@ export default function Workspace({ passkeys }: { passkeys: boolean }) {
   function clear(keepLogin = false) {
     if (!keepLogin) setLogin(undefined);
     setExpired(false);
-    setSession('');
+    token.current = '';
+    clearCollection('');
+  }
+  function cancelPaging() {
+    paging.current?.abort();
+    paging.current = null;
+    setLoadingPage(false);
+    anchor.current = null;
+  }
+  function clearCollection(id: string) {
+    cancelPaging();
+    setOlder(null);
+    setMoreDocs(null);
+    setSession(id);
+    setPersonal('');
     setDocs([]);
+    setOriginals(new Map());
     setTurns([]);
     setPending(null);
     setSelection(null);
@@ -117,9 +183,13 @@ export default function Workspace({ passkeys }: { passkeys: boolean }) {
     setUncertain(false);
     setJump(false);
     follow.current = true;
-    token.current = '';
   }
   function handleError(e: unknown) {
+    if (personal && e instanceof ApiError && e.sessionUnavailable) {
+      clearCollection(personal);
+      setError('Your sample session expired. You’re back in your workspace.');
+      return;
+    }
     if (e instanceof ApiError && (e.status === 401 || e.sessionUnavailable)) {
       clear(e.sessionUnavailable);
       if (e.sessionUnavailable) {
@@ -137,6 +207,7 @@ export default function Workspace({ passkeys }: { passkeys: boolean }) {
     work: (api: ReturnType<typeof workspaceApi>, controller: AbortController) => Promise<void>
   ) {
     if (active.current) return;
+    cancelPaging();
     const job = new AbortController();
     active.current = job;
     setBusy(label);
@@ -152,21 +223,59 @@ export default function Workspace({ passkeys }: { passkeys: boolean }) {
       }
     }
   }
+  async function more(kind: 'history' | 'documents') {
+    const cursor = kind === 'history' ? older : moreDocs;
+    if (!cursor || active.current || paging.current || uncertain) return;
+    const job = new AbortController();
+    paging.current = job;
+    setLoadingPage(true);
+    setError('');
+    try {
+      const api = workspaceApi(token.current, job.signal);
+      if (kind === 'history') {
+        const page = await api.history(session, cursor);
+        if (job.signal.aborted) return;
+        const el = reader.current;
+        if (el) anchor.current = el.scrollHeight - el.scrollTop;
+        follow.current = false;
+        setTurns((list) => [...page.items, ...list]);
+        setOlder(page.next);
+      } else {
+        const page = await api.documents(session, cursor);
+        if (job.signal.aborted) return;
+        setDocs((list) => [...list, ...page.items]);
+        setMoreDocs(page.next);
+      }
+    } catch (e) {
+      if (!job.signal.aborted) handleError(e);
+    } finally {
+      if (paging.current === job) {
+        paging.current = null;
+        setLoadingPage(false);
+      }
+    }
+  }
+  function scrollDocuments(e: React.UIEvent<HTMLElement>) {
+    const el = e.currentTarget;
+    if (el.scrollHeight - el.clientHeight - el.scrollTop < 40) void more('documents');
+  }
   async function load(
     api: ReturnType<typeof workspaceApi>,
     id: string,
     job: AbortController,
     interruptedQuestion?: string
   ) {
-    const [documents, history] = await Promise.all([api.list(id), api.history(id)]);
+    const [documents, history] = await Promise.all([api.documents(id), api.history(id)]);
     if (job !== active.current) return;
-    setDocs(documents);
-    setTurns(history);
+    setDocs(documents.items);
+    setMoreDocs(documents.next);
+    setOlder(history.next);
+    setTurns(history.items);
     // A completed reply can arrive in history after the browser lost the terminal event.
     if (
       interruptedQuestion &&
-      history.at(-1)?.id !== turns.at(-1)?.id &&
-      history.at(-1)?.question === interruptedQuestion
+      history.items.at(-1)?.id !== turns.at(-1)?.id &&
+      history.items.at(-1)?.question === interruptedQuestion
     ) {
       setPending(null);
       setRetry('');
@@ -216,6 +325,33 @@ export default function Workspace({ passkeys }: { passkeys: boolean }) {
       if (job === active.current) setSession(id);
     });
   }
+  function tryGuides() {
+    if (!session || personal || docs.length || turns.length || uncertain || pending) return;
+    void run('Indexing the two guides…', async (api, job) => {
+      try {
+        const sample = await openSample(api, session, job.signal);
+        if (job !== active.current) return;
+        setPersonal(session);
+        setSession(sample.id);
+        setDocs(sample.docs);
+        setOriginals(sample.originals);
+        setDraft('');
+        setPanel(null);
+        setSelection(null);
+      } catch (e) {
+        if (e instanceof ApiError && !e.sessionUnavailable) throw e;
+        if (job === active.current)
+          setError('The sample could not load. Try again or add your own PDF.');
+      }
+    });
+  }
+  function endSample() {
+    if (!personal || personal === session) return;
+    void run('Closing the sample…', async (api, job) => {
+      await api.reset(session);
+      if (job === active.current) clearCollection(personal);
+    });
+  }
   function reset() {
     if (!confirm('Delete this workspace, its PDFs and all answers?')) return;
     void run('Deleting workspace…', async (api, job) => {
@@ -226,7 +362,7 @@ export default function Workspace({ passkeys }: { passkeys: boolean }) {
     });
   }
   function changeDocuments(files: File[], remove?: DocumentInfo) {
-    if (!session || busy || uncertain || (!files.length && !remove)) return;
+    if (personal || !session || busy || uncertain || (!files.length && !remove)) return;
     if (
       remove &&
       !confirm(
@@ -234,7 +370,10 @@ export default function Workspace({ passkeys }: { passkeys: boolean }) {
       )
     )
       return;
-    if (files.length > capacity || files.reduce((n, f) => n + f.size, bytes) > 50 * 1024 * 1024) {
+    if (
+      !remove &&
+      (files.length > capacity || files.reduce((n, f) => n + f.size, bytes) > 50 * 1024 * 1024)
+    ) {
       setError('Choose up to three PDFs totalling 50 MiB per workspace.');
       return;
     }
@@ -244,8 +383,18 @@ export default function Workspace({ passkeys }: { passkeys: boolean }) {
     }
     void run(remove ? 'Removing PDF…' : 'Adding and indexing…', async (api, job) => {
       try {
-        if (remove) await api.remove(remove.id);
-        else await api.upload(session, files);
+        if (remove) {
+          await api.remove(remove.id);
+          if (job === active.current)
+            setOriginals((prev) => {
+              const next = new Map(prev);
+              next.delete(remove.id);
+              return next;
+            });
+        } else {
+          const uploaded = await api.upload(session, files);
+          if (job === active.current) setOriginals((prev) => new Map([...prev, ...uploaded]));
+        }
       } catch (e) {
         if (e instanceof ApiError && [400, 401, 413, 422, 429].includes(e.status)) throw e;
         if (job !== active.current) return;
@@ -255,14 +404,15 @@ export default function Workspace({ passkeys }: { passkeys: boolean }) {
       }
       if (job !== active.current) return;
       setUncertain(true);
-      const next = await api.list(session);
+      const next = await api.documents(session);
       if (job !== active.current) return;
-      setDocs(next);
+      setDocs(next.items);
+      setMoreDocs(next.next);
       setUncertain(false);
       setPanel(null);
       requestAnimationFrame(() => {
         if (remove && matchMedia('(min-width:1180px)').matches) addButton.current?.focus();
-        else if (next.length) editor.current?.focus();
+        else if (next.items.length) editor.current?.focus();
         else origin.current?.focus();
       });
     });
@@ -287,7 +437,10 @@ export default function Workspace({ passkeys }: { passkeys: boolean }) {
           if (active.current === job) setPending({ question, text, stopped: false });
         });
         if (active.current !== job) return;
-        setTurns((list) => [...list, { ...answer, id: answer.turnId ?? crypto.randomUUID(), question }]);
+        setTurns((list) => [
+          ...list,
+          { ...answer, id: answer.turnId ?? crypto.randomUUID(), question },
+        ]);
         setPending(null);
       } catch (e) {
         if (active.current !== job) return;
@@ -323,35 +476,65 @@ export default function Workspace({ passkeys }: { passkeys: boolean }) {
     requestAnimationFrame(() => origin.current?.focus());
   }
 
+  const selectedTurn = selection && turns.find((turn) => turn.id === selection.turn);
+  const references =
+    selectedTurn && !selectedTurn.refusal
+      ? [
+          ...new Set(
+            citations(selectedTurn.text, selectedTurn.sources).filter(
+              (part): part is Citation => typeof part !== 'string'
+            )
+          ),
+        ]
+      : [];
+  function stepSource(step: number) {
+    if (!selection || !references.length) return;
+    const index = (selection.number - 1 + step + references.length) % references.length;
+    setSelection({ ...references[index], turn: selection.turn });
+  }
+  const sourceId = selection?.source.document_id;
+  const original =
+    !uncertain && sourceId && docs.some((d) => d.id === sourceId)
+      ? originals.get(sourceId)
+      : undefined;
   const documents = (
     <>
       <div className="railTitle">
-        <h2>Documents</h2>
-        <span>{docs.length} / 3</span>
+        <h2>{personal ? 'Sample guides' : 'Documents'}</h2>
+        {!personal && (
+          <span>
+            {docs.length}
+            {moreDocs ? '+' : ''} / 3
+          </span>
+        )}
       </div>
-      <input
-        hidden
-        ref={picker}
-        type="file"
-        accept=".pdf,application/pdf"
-        multiple
-        onChange={(e) => {
-          changeDocuments(Array.from(e.target.files ?? []));
-          e.target.value = '';
-        }}
-      />
-      <button
-        ref={addButton}
-        className="addPdf"
-        disabled={!!busy || capacity <= 0 || uncertain}
-        onClick={() => picker.current?.click()}
-      >
-        <Plus size={17} /> Add PDF
-      </button>
-      <p className="note">50 MiB total · 500 pages per PDF</p>
+      {!personal && (
+        <>
+          <input
+            hidden
+            ref={picker}
+            type="file"
+            accept=".pdf,application/pdf"
+            multiple
+            onChange={(e) => {
+              changeDocuments(Array.from(e.target.files ?? []));
+              e.target.value = '';
+            }}
+          />
+          <button
+            ref={addButton}
+            className="addPdf"
+            disabled={!!busy || capacity <= 0 || uncertain}
+            onClick={() => picker.current?.click()}
+          >
+            <Plus size={17} /> Add PDF
+          </button>
+          <p className="note">50 MiB total · 500 pages per PDF</p>
+        </>
+      )}
       <ul>
         {docs.map((doc) => (
-          <li key={doc.id}>
+          <li key={doc.id} data-selected={sourceId === doc.id}>
             <FileText size={18} />
             <div>
               {doc.filename}
@@ -359,16 +542,27 @@ export default function Workspace({ passkeys }: { passkeys: boolean }) {
                 {doc.pages ? doc.pages + ' ' + (doc.pages === 1 ? 'page' : 'pages') : ''}
               </small>
             </div>
-            <button
-              aria-label={'Remove ' + doc.filename}
-              disabled={!!busy || uncertain}
-              onClick={() => changeDocuments([], doc)}
-            >
-              <Trash2 size={16} />
-            </button>
+            {!personal && (
+              <button
+                aria-label={'Remove ' + doc.filename}
+                disabled={!!busy || uncertain}
+                onClick={() => changeDocuments([], doc)}
+              >
+                <Trash2 size={16} />
+              </button>
+            )}
           </li>
         ))}
       </ul>
+      {moreDocs && (
+        <button
+          className="under"
+          disabled={loadingPage || !!busy || uncertain}
+          onClick={() => void more('documents')}
+        >
+          Load more documents
+        </button>
+      )}
     </>
   );
   const evidence = (
@@ -381,9 +575,24 @@ export default function Workspace({ passkeys }: { passkeys: boolean }) {
           </button>
         )}
       </div>
+      {selection && references.length > 1 && (
+        <nav aria-label="Sources for this answer" className="sourceNav">
+          <button aria-label="Previous source" onClick={() => stepSource(-1)}>
+            <ArrowLeft size={18} />
+          </button>
+          <span aria-live="polite">
+            Source {selection.number} of {references.length}
+          </span>
+          <button aria-label="Next source" onClick={() => stepSource(1)}>
+            <ArrowRight size={18} />
+          </button>
+        </nav>
+      )}
       {selection ? (
         <div className="excerpt" key={selection.turn + selection.source.id}>
-          <span className="sourceLabel">Selected source {selection.number}</span>
+          {references.length <= 1 && (
+            <span className="sourceLabel">Selected source {selection.number}</span>
+          )}
           <h3>{selection.source.filename}</h3>
           {selection.source.page_number && <small>Page {selection.source.page_number}</small>}
           {!uncertain &&
@@ -391,10 +600,21 @@ export default function Workspace({ passkeys }: { passkeys: boolean }) {
             !docs.some((d) => d.id === selection.source.document_id) && (
               <p>Original removed · saved excerpt</p>
             )}
+          {original ? (
+            <OriginalPage file={original} page={selection.source.page_number} />
+          ) : (
+            sourceId &&
+            docs.some((d) => d.id === sourceId) && (
+              <p className="note">Only the saved excerpt is available in this tab.</p>
+            )
+          )}
           <blockquote>{selection.source.content || 'Excerpt unavailable'}</blockquote>
         </div>
       ) : (
-        <p className="note">Select a citation to read its source.</p>
+        <div className="sourceRest">
+          <BookOpen size={29} strokeWidth={1.2} />
+          <p className="note">Select a citation in an answer to read the original passage here.</p>
+        </div>
       )}
     </>
   );
@@ -408,10 +628,11 @@ export default function Workspace({ passkeys }: { passkeys: boolean }) {
         {session && (
           <>
             <button className="smallOnly" onClick={(e) => openPanel('documents', e.currentTarget)}>
-              Documents ({docs.length})
+              Documents ({docs.length}
+              {moreDocs ? '+' : ''})
             </button>
-            <button className="reset" disabled={!!busy} onClick={reset}>
-              Reset
+            <button className="reset" disabled={!!busy} onClick={personal ? endSample : reset}>
+              {personal ? 'Exit sample' : 'Reset'}
             </button>
           </>
         )}
@@ -540,6 +761,7 @@ export default function Workspace({ passkeys }: { passkeys: boolean }) {
         <main className="desk">
           <aside
             className="leftRail"
+            onScroll={scrollDocuments}
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
               e.preventDefault();
@@ -556,33 +778,82 @@ export default function Workspace({ passkeys }: { passkeys: boolean }) {
                 const el = e.currentTarget;
                 follow.current = el.scrollHeight - el.clientHeight - el.scrollTop < 40;
                 if (follow.current) setJump(false);
+                if (el.scrollTop < 40 && !follow.current) void more('history');
               }}
             >
+              {older && (
+                <button
+                  className="under"
+                  disabled={loadingPage || !!busy || uncertain}
+                  onClick={() => void more('history')}
+                >
+                  Load earlier messages
+                </button>
+              )}
               {!turns.length && !pending && (
                 <div className="empty">
-                  <h1>{docs.length ? 'Ask your PDFs.' : 'Start with a PDF.'}</h1>
+                  <div className="pageFan" aria-hidden="true">
+                    <i />
+                    <i />
+                    <i />
+                  </div>
+                  <h1>
+                    {personal
+                      ? 'Explore the guides.'
+                      : docs.length
+                        ? 'Ask your PDFs.'
+                        : 'Start with a PDF.'}
+                  </h1>
                   <p>
-                    {docs.length
-                      ? 'Ask a question about the documents in this workspace.'
-                      : 'Add a searchable PDF to ask your first question.'}
+                    {personal
+                      ? 'Ask your own question or start with one below. Exiting the sample clears this conversation.'
+                      : docs.length
+                        ? 'Ask a question below. Select a citation to see the exact passage.'
+                        : 'Drop a searchable PDF into Documents or choose a file below.'}
                   </p>
-                  {!docs.length && (
-                    <button
-                      className="solid"
-                      disabled={!!busy || uncertain}
-                      onClick={(e) => {
-                        if (matchMedia('(min-width:1180px)').matches) picker.current?.click();
-                        else openPanel('documents', e.currentTarget);
-                      }}
-                    >
-                      Add a PDF
-                    </button>
+                  {personal && (
+                    <div className="sampleQuestions">
+                      {[
+                        'How can I find a passage when I forget the wording, and how do I get back to its page?',
+                        'What information does a citation give me?',
+                      ].map((q) => (
+                        <button
+                          key={q}
+                          disabled={!!busy || uncertain}
+                          onClick={() => {
+                            setDraft(q);
+                            editor.current?.focus();
+                          }}
+                        >
+                          {q}
+                          <ArrowUp size={17} />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {!docs.length && !personal && (
+                    <>
+                      <button
+                        className="solid"
+                        disabled={!!busy || uncertain}
+                        onClick={(e) => {
+                          if (matchMedia('(min-width:1180px)').matches) picker.current?.click();
+                          else openPanel('documents', e.currentTarget);
+                        }}
+                      >
+                        Add a PDF
+                      </button>
+                      <button className="under" disabled={!!busy || uncertain} onClick={tryGuides}>
+                        Try two sample PDFs
+                      </button>
+                    </>
                   )}
                 </div>
               )}
               {turns.map((turn) => (
-                <article key={turn.id}>
+                <article key={turn.id} data-refusal={turn.refusal}>
                   <h2>{turn.question}</h2>
+                  {turn.refusal && <small className="unsupported">Insufficient evidence</small>}
                   {turn.extractive && !turn.refusal && <small>Extracted passages</small>}
                   <p>
                     {citations(
@@ -741,6 +1012,7 @@ export default function Workspace({ passkeys }: { passkeys: boolean }) {
           </aside>
           <dialog
             ref={drawer}
+            onScroll={panel === 'documents' ? scrollDocuments : undefined}
             aria-label={panel === 'documents' ? 'Documents' : 'Cited excerpt'}
             onCancel={(e) => {
               e.preventDefault();

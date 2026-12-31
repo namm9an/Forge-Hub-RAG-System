@@ -177,19 +177,31 @@ export async function readAnswer(
 export function workspaceApi(token: string, signal: AbortSignal) {
   const call = (path: string, init: RequestInit = {}) => request(token, path, { signal, ...init });
   const scope = (id: string) => '?session_id=' + encodeURIComponent(id);
+  async function page(path: string, id: string, limit: number, cursor?: string) {
+    const params = new URLSearchParams({ session_id: id, limit: String(limit) });
+    if (cursor) params.set('cursor', cursor);
+    const response = await call(path + '?' + params.toString());
+    const data = await response.json();
+    if (cursor && data.next_cursor === cursor) throw new Error('Page did not advance');
+    return data;
+  }
+  async function documents(id: string, cursor?: string) {
+    const data = await page('/documents', id, 3, cursor);
+    return { items: data.documents as DocumentInfo[], next: (data.next_cursor as string) || null };
+  }
   return {
     async create(): Promise<string> {
       return (await (await call('/sessions', { method: 'POST' })).json()).session_id;
     },
     refresh: (id: string) => call('/sessions/refresh' + scope(id), { method: 'POST' }),
     reset: (id: string) => call('/sessions/' + encodeURIComponent(id), { method: 'DELETE' }),
-    async list(id: string): Promise<DocumentInfo[]> {
-      return (await (await call('/documents' + scope(id))).json()).documents;
+    documents,
+    async list(id: string) {
+      return (await documents(id)).items;
     },
-    async history(id: string) {
-      return historyTurns(
-        (await (await call('/chat/history' + scope(id) + '&limit=200')).json()).messages
-      );
+    async history(id: string, cursor?: string) {
+      const data = await page('/chat/history', id, 20, cursor);
+      return { items: historyTurns(data.messages), next: (data.next_cursor as string) || null };
     },
     async upload(id: string, files: File[]) {
       const body = new FormData();
