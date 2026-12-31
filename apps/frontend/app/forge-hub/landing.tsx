@@ -5,29 +5,54 @@ import { MagneticText } from '@/components/ui/morphing-cursor';
 import { mountMotion } from './motion';
 import { Investigation } from './investigation';
 import Opening from './opening';
+import Wordmark from './wordmark';
+import { SearchDemo } from './search-demo';
 
-const photoHeights = { forest: 1280, library: 729, pages: 1209, lens: 1280, ribbon: 2880 };
-function Photo({ name, wide = false }: { name: keyof typeof photoHeights; wide?: boolean }) {
+const photoHeights = { library: 729, ribbon: 2880 };
+function Photo({ name }: { name: keyof typeof photoHeights }) {
   const base = '/forge-hub/photos/' + name + '-';
-  const sizes = name === 'library' ? [960, 1920, 3840, 7901] : [960, 1920, 3840];
+  const sizes = [960, 1920, 3840];
   return (
     <picture className="photo">
       <source
         srcSet={sizes.map((w) => base + w + '.jpg ' + w + 'w').join(', ')}
-        sizes={
-          wide
-            ? name === 'library'
-              ? 'max(100vw, min(1900px, 180vh))'
-              : 'max(100vw, min(1440px, 140vh))'
-            : '(max-width: 850px) 90vw, 33vw'
-        }
+        sizes={name === 'library' ? 'max(100vw, 230vh)' : 'max(100vw, min(1440px, 140vh))'}
       />
-      <Image src={base + '1920.jpg'} alt="" width={1920} height={photoHeights[name]} unoptimized />
+      <Image
+        loading="lazy"
+        src={base + '1920.jpg'}
+        alt=""
+        width={1920}
+        height={photoHeights[name]}
+        unoptimized
+      />
     </picture>
   );
 }
 
-const results = 'https://github.com/namm9an/Forge-Hub-RAG-System/blob/ce195c7d9b3263c589b86831140f22a34950779c/results/RESULTS.md';
+function Results() {
+  return (
+    <section id="how-it-works" aria-labelledby="result-title">
+      <div className="archiveSpread">
+        <h2 id="result-title">
+          <span>What did</span>{' '}
+          <span className="readerFrame" aria-hidden="true">
+            <Image
+              src="/forge-hub/photos/archive-reader.jpg"
+              alt=""
+              fill
+              sizes="(max-aspect-ratio: 3/2) 53vw, 83vh"
+            />
+          </span>
+          <span>we find?</span>
+        </h2>
+        <a href="/forge-hub/method">
+          Explore the results and methodology <span aria-hidden="true">↗</span>
+        </a>
+      </div>
+    </section>
+  );
+}
 export default function Landing() {
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => mountMotion(root.current!), []);
@@ -37,79 +62,51 @@ export default function Landing() {
         Skip to content
       </a>
       <Opening />
-      <header id="start">
-        <a className="brand" href="#top">
-          <Image width={40} height={40} unoptimized src="/forge-hub/mark.svg" alt="" />
-          Forge Hub
-        </a>
-        <nav aria-label="Main">
-          <a href="#library">Explore</a>
-          <a href="#inside">Inside</a>
-          <a href="#how-it-works">Results</a>
-          <a href="#faq">FAQs</a>
-          <a href="/workspace">Workspace ↗</a>
-        </nav>
-      </header>
       <main id="main">
-        <section className="hero">
+        <div id="start" className="hero">
+          <div className="pane" aria-hidden="true">
+            <Image
+              src="/forge-hub/photos/page-turn.jpg"
+              alt=""
+              width={3239}
+              height={4050}
+              loading="eager"
+              fetchPriority="high"
+              unoptimized
+            />
+            <canvas className="fluidGlass" />
+          </div>
+          <header>
+            <a className="brand" href="#top">
+              <Image width={40} height={40} unoptimized src="/forge-hub/mark.svg" alt="" />
+              Forge Hub
+            </a>
+            <nav aria-label="Main">
+              <a href="#overview">Explore</a>
+              <a href="#inside">Inside</a>
+              <a href="#research">Research</a>
+              <a href="#how-it-works">Results</a>
+              <a href="#faq">FAQs</a>
+              <a className="workspaceLink" href="/workspace">
+                Workspace <span aria-hidden="true">↗</span>
+              </a>
+            </nav>
+          </header>
+
           <div className="intro">
             <h1>
               <MagneticText text="Every answer" />
               <br />
               has a source.
             </h1>
-            <p>Ask your PDFs a question. Follow the answer back to the lines that support it.</p>
+            <p>AI search for your PDFs.</p>
           </div>
-          <figure id="hero-image" aria-label="Wildlife identification model, sample evaluation">
-            <button type="button" className="paper" aria-label="Fan out the evaluation pages">
-              <span className="cover" aria-hidden="true">
-                <canvas width="1080" height="1350"></canvas>
-                <span className="coverTitle">
-                  Wildlife<small>Camera trap study</small>
-                </span>
-                <span className="publisher">Field archive &nbsp; / &nbsp; 01</span>
-              </span>
-              <span className="glass" aria-hidden="true">
-                <canvas width="495" height="1350"></canvas>
-              </span>
-            </button>
-          </figure>
-        </section>
+        </div>
+        <SearchDemo />
         <Investigation>
-          <Photo name="library" wide />
+          <Photo name="library" />
         </Investigation>
-        <section id="how-it-works">
-          <div className="resultIntro">
-            <h2>Did the right passages surface?</h2>
-            <p>
-              We checked whether Forge Hub found every passage needed to answer a question,
-              before it wrote a single word.
-            </p>
-          </div>
-          <ol>
-            <li>
-              <Photo name="pages" />
-              <span className="measure">97.5</span>%
-              <small>Search found all required passages for 195 of 200 HotpotQA questions.</small>
-            </li>
-            <li>
-              <Photo name="lens" />
-              <span className="measure">95</span>%
-              <small>
-                After reranking and selection, the top five passages still held all the evidence
-                for 190 of those 200 questions.
-              </small>
-            </li>
-            <li>
-              <Photo name="ribbon" />
-              <span className="measure">66</span> of 70 pairs
-              <small>
-                In a separate test, both wordings of a question found all the evidence in 66 pairs.
-                After filtering, 60 pairs still had it.
-              </small>
-            </li>
-          </ol>
-        </section>
+        <Results />
         <section id="faq">
           <h2>Common questions</h2>
           <div>
@@ -142,29 +139,27 @@ export default function Landing() {
           </div>
         </section>
         <section className="close">
-          <Photo name="forest" wide />
-          <h2>
-            <MagneticText text="Read it in context." />
-          </h2>
+          <Photo name="ribbon" />
+          <h2>Read it in context.</h2>
           <a className="action" href="/workspace">
             Open workspace <span aria-hidden="true">↗</span>
           </a>
+          <div className="stairs" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+          </div>
         </section>
       </main>
-      <footer>
-        <div className="stairs" aria-hidden="true">
-          <i></i>
-          <i></i>
-          <i></i>
-        </div>
+      <footer id="footer">
+        <Wordmark footer />
         <div className="foot">
           <a className="brand" href="#top">
             <Image width={40} height={40} unoptimized src="/forge-hub/mark.svg" alt="" />
-            <MagneticText text="Forge Hub" hoverText="Back to top" />
+            <MagneticText text="Back to top ↑" />
           </a>
           <nav aria-label="Footer">
             <a href="/workspace">Workspace</a>
-            <a href={results}>Benchmark notes ↗</a>
             <a href="https://github.com/namm9an/Forge-Hub-RAG-System">GitHub ↗</a>
           </nav>
         </div>
