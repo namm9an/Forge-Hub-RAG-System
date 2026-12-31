@@ -152,6 +152,47 @@ export function recover(db: DatabaseSync, code: string) {
   return subject;
 }
 
+type PeopleRequest = { query?: unknown; cursor?: unknown; limit?: unknown };
+
+export function peoplePage(
+  db: DatabaseSync,
+  user: Login,
+  { query = '', cursor, limit = 20 }: PeopleRequest = {}
+) {
+  if (user.role !== 'admin' && user.role !== 'owner') throw new Denied(403);
+  if (
+    typeof query !== 'string' ||
+    query.length > 64 ||
+    typeof limit !== 'number' ||
+    !Number.isInteger(limit) ||
+    limit < 1 ||
+    limit > 100
+  )
+    throw new Denied(400);
+  const prefix = query.trim().toLowerCase();
+  const scope = user.subject + ':' + prefix + ':';
+  let after = '';
+  if (cursor !== undefined) {
+    if (typeof cursor !== 'string' || !cursor.startsWith(scope)) throw new Denied(400);
+    after = cursor.slice(scope.length);
+    if (!/^[a-f0-9]{64}$/.test(after) || !after.startsWith(prefix)) throw new Denied(400);
+  }
+
+  // Subjects are lowercase hex. A prefix range keeps the primary-key index usable.
+  if (/[^a-f0-9]/.test(prefix)) return { people: [], nextCursor: null };
+  const people = db
+    .prepare(
+      `SELECT subject,role,suspended FROM accounts
+       WHERE subject>=? AND subject<? AND subject<>? AND subject<>? ORDER BY subject LIMIT ?`
+    )
+    .all(after || prefix, prefix + '\uFFFF', after, user.subject, limit + 1);
+  if (people.length > limit) {
+    people.pop();
+    return { people, nextCursor: scope + people[limit - 1].subject };
+  }
+  return { people, nextCursor: null };
+}
+
 export function accountInfo(db: DatabaseSync, user: Login) {
   const { subject, role } = user;
   return {
@@ -162,10 +203,7 @@ export function accountInfo(db: DatabaseSync, user: Login) {
         'SELECT id,expires FROM logins WHERE subject=? AND expires>unixepoch() ORDER BY expires DESC'
       )
       .all(subject),
-    people:
-      role === 'member'
-        ? []
-        : db.prepare('SELECT subject,role,suspended FROM accounts WHERE subject<>?').all(subject),
+    ...(role === 'member' ? { people: [], nextCursor: null } : peoplePage(db, user)),
     setupAvailable: !!db.prepare('SELECT 1 FROM setup WHERE expires>unixepoch()').get(),
     codeVersion: codeVersion(db, subject),
   };

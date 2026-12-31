@@ -22,6 +22,7 @@ import {
   login,
   manage,
   openRegistry,
+  peoplePage,
   recover,
   recoverySubject,
   rotateCodes,
@@ -73,6 +74,9 @@ export async function POST(request: NextRequest) {
       value = '',
       code = '',
       challenge = '',
+      query,
+      cursor,
+      limit: pageSize,
     } = await request.json();
     // Keep sign-out available even when the sign-in budget is exhausted.
     const revoking = ['logout', 'revoke', 'logoutAll'].includes(action);
@@ -106,6 +110,10 @@ export async function POST(request: NextRequest) {
       return reply;
     };
     if (action === 'info') return json(atomic(registry, () => accountInfo(registry, current())));
+    if (action === 'people')
+      return json(
+        atomic(registry, () => peoplePage(registry, current(), { query, cursor, limit: pageSize }))
+      );
     if (revoking) {
       atomic(registry, () => {
         const user = current();
