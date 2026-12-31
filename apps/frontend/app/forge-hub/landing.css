@@ -1,9 +1,4 @@
-@import url('https://api.fontshare.com/v2/css?f[]=melodrama@500&display=swap');
-@font-face {
-  font-family: Nunito;
-  src: url(/forge-hub/nunito.woff2);
-  font-display: swap;
-}
+@import './type.css';
 
 .landing {
   --ink: #24201c;
