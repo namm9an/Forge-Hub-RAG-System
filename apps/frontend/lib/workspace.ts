@@ -13,7 +13,13 @@ export type Source = {
   content?: string | null;
 };
 export type Citation = { number: number; source: Source };
-type Answer = { text: string; sources: Source[]; refusal: boolean; extractive: boolean };
+type Answer = {
+  turnId?: string;
+  text: string;
+  sources: Source[];
+  refusal: boolean;
+  extractive: boolean;
+};
 export type Turn = Answer & { id: string; question: string };
 type History = {
   id: string;
@@ -146,6 +152,7 @@ export async function readAnswer(
             text.trim() === refusal;
           return {
             text,
+            turnId: typeof payload.turn_id === 'string' ? payload.turn_id : undefined,
             sources: refused ? [] : payload.sources,
             refusal: refused,
             extractive: payload.generation_backend === 'extractive_fallback',

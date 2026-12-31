@@ -165,7 +165,7 @@ export default function Workspace({ passkeys }: { passkeys: boolean }) {
     // A completed reply can arrive in history after the browser lost the terminal event.
     if (
       interruptedQuestion &&
-      history.length > turns.length &&
+      history.at(-1)?.id !== turns.at(-1)?.id &&
       history.at(-1)?.question === interruptedQuestion
     ) {
       setPending(null);
@@ -287,7 +287,7 @@ export default function Workspace({ passkeys }: { passkeys: boolean }) {
           if (active.current === job) setPending({ question, text, stopped: false });
         });
         if (active.current !== job) return;
-        setTurns((list) => [...list, { ...answer, id: crypto.randomUUID(), question }]);
+        setTurns((list) => [...list, { ...answer, id: answer.turnId ?? crypto.randomUUID(), question }]);
         setPending(null);
       } catch (e) {
         if (active.current !== job) return;
