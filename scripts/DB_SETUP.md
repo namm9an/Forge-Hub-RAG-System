@@ -4,6 +4,23 @@ Use PostgreSQL 19 with `pgvector` 1.0.0 and `pgcrypto`, Python 3.15.3 with the b
 `psql` for permission provisioning and the database smoke check. See the [backend setup](../apps/backend/README.md)
 for the dependency lock and model readiness requirements.
 
+## Chat history pagination
+
+Fresh databases include a composite index for history ordered by session, timestamp and message ID.
+For an existing database, run the following statement as the table owner in a separate autocommit
+session after checking the schema and backup. PostgreSQL builds the index concurrently so writes can
+continue. The transaction-based migrator cannot run this operation. Check that the index is valid
+after an interruption before retrying.
+
+```sql
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_history_page
+    ON chat_history(session_id, created_at DESC, id DESC);
+SELECT indisvalid FROM pg_index WHERE indexrelid = 'idx_history_page'::regclass;
+```
+
+A missing index affects query cost only. To undo this addition, run
+`DROP INDEX CONCURRENTLY IF EXISTS idx_history_page` outside a transaction.
+
 ## Existing PostgreSQL 16 installations
 
 The Compose default now creates a separate `pgdata19` volume. An existing `pgdata` volume stays

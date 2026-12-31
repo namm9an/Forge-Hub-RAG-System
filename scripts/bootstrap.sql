@@ -63,6 +63,7 @@ CREATE TABLE IF NOT EXISTS chat_history (
     created_at TIMESTAMPTZ DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_chat_history_session ON chat_history(session_id);
+CREATE INDEX IF NOT EXISTS idx_history_page ON chat_history(session_id, created_at DESC, id DESC);
 CREATE INDEX IF NOT EXISTS idx_chat_history_created_at ON chat_history(created_at DESC);
 CREATE OR REPLACE FUNCTION cleanup_expired_sessions(p_user_id TEXT, max_age interval)
 RETURNS INTEGER AS $$
